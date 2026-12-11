@@ -32,7 +32,7 @@ const CLOSE_TAG = /\[\[\s*close\s*:?\s*([^\]]*)\]\]/i; // [[close: AM Music]] at
 const CLOSE_ASK = /\b(close|shut|quit|kill|exit)|ferm|quitt|coupe|arr[êe]t|cierr|cerra|fech|закр|выключ/i;
 // her other tags: [[open: Spotify]], [[music: Bad Bunny]], [[media: next]], [[site: youtube.com]], and in full
 // mode [[do: play the game for me]] (her hands on the PC)
-const TAG = /\[\[\s*(open|music|media|site|do|send)\s*:\s*([^\]]*)\]\]/i;
+const TAG = /\[\[\s*(open|music|media|site|do|send|video|search)\s*:\s*([^\]]*)\]\]/i;
 // "play for me", "joue à ma place"...: in full mode, a job for her hands (behind a button, like her [[do: …]] tag)
 const PLAY_FOR_ME = /\b(joue|jouer|play|juega|jugar|jogue|jogar|играй|играть)\b.*(à ma place|pour moi|for me|por m[ií]|por mim|за меня)/i;
 // "open", "launch", "ouvre", "lance", "abre", "открой"... in any of her languages
@@ -231,6 +231,9 @@ const SITES = {
 };
 // a browser named with a site ("open youtube on chrome"): the site, in the browser you use
 const BROWSER = /chrome|edge|firefox|opera|brave|vivaldi|duckduckgo|browser/i;
+// sites that also have an app people mean when they say the name: for those the app goes first
+const APP_FIRST = /^(discord|spotify|whatsapp|netflix|twitch|steam)\b/i;
+const APP_WORD = /\b(app|application|appli|logiciel|programme|aplicaci[óo]n|aplicativo)\b|приложени/i;
 // local models this small mostly talk nonsense ("llama3.2:1b", "qwen2.5:0.5b"…)
 const TINY = /[:-](0\.5b|1b|1\.5b|135m|270m|360m)\b/i;
 // her face when she greets you in a mood (bond.js)
@@ -243,6 +246,8 @@ export class Chat {
     this.voice = voice;
     this.host = host;
     this.brain = brain;
+    this.lastWatch = null; // what she put on last (watch.js), kept across restarts
+    host.getConfig?.().then((cfg) => { this.lastWatch = this.lastWatch || cfg?.lastWatch || null; }).catch(() => {});
     this.history = []; // your chats with her, [{ role, content }], kept by main.js across restarts
     this.warm = false; // a model already answered this run (Ollama's first answer waits for it to load)
     this.open = false;
@@ -934,13 +939,15 @@ export class Chat {
         ? await this.doNow({ kind: 'open', text: asked.before }) : null;
       // "joue à Brawlhalla" is a game, "lance spotify" an app; anything else, a song
       const game = await this.host.findLaunch(asked.song);
-      const then = game && ['steam', 'epic', 'app', 'file'].includes(game.kind) && !game.risky ? await this.openNow(game) : await this.youtube(asked.song);
+      const named = game && simple(asked.song).includes(simple(game.name)); // not a fuzzy look-alike ("du Bob Lennon")
+      const then = named && ['steam', 'epic', 'app', 'file'].includes(game.kind) && !game.risky ? await this.openNow(game) : await this.youtube(asked.song);
       if (!first?.line) return then;
       return { line: [first.line, then?.line].filter(Boolean).join('\n'), face: then?.face || first.face };
     }
     const item = await this.host.findLaunch(asked.text);
     const site = namedSite(asked.text);
-    if (site && (!item || BROWSER.test(item.name))) {
+    // "open youtube": the site, in your usual browser, even when some app on the PC has a similar name
+    if (site && (!item || BROWSER.test(item.name) || (!APP_FIRST.test(site.name) && !APP_WORD.test(asked.text)))) {
       this.zap();
       return (await this.host.openSite(site.url)) ? { line: fmt(t.siteOpened, { site: site.name }), face: 'laugh' } : null;
     }
@@ -964,7 +971,9 @@ export class Chat {
 
   // What she just put on, to find "the next episode" of it
   remember_watch(res) {
-    if (res?.title) this.lastWatch = { title: res.title, channel: res.channel || '', series: res.series || '', episode: res.episode || 0 };
+    if (!res?.title) return;
+    this.lastWatch = { title: res.title, channel: res.channel || '', series: res.series || '', episode: res.episode || 0 };
+    this.host.setConfig?.({ lastWatch: this.lastWatch }); // "the next episode" still works after a restart
   }
 
   // "The next episode" / "the previous one": the same series and channel, one number further
@@ -1050,6 +1059,11 @@ export class Chat {
     const value = tag[2].trim();
     if (kind === 'send') return /discord/i.test(text) ? this.offerSend(parseSendTag(value), answer) : undefined; // behind a button, always
     if (kind === 'do') return value && this.pcFull ? this.offerDo(value, answer) : undefined; // behind a button, always
+    if (kind === 'video' && value && wanted('video', text)) { // a YouTuber, a series, a title: the best match on YouTube
+      const played = await this.watch({ latest: false, channel: '', series: '', episode: 0, query: value });
+      return played ? this.addLine(answer, played.line, played.face) : undefined;
+    }
+    if (kind === 'search' && value && wanted('search', text)) return (await this.host.webSearch(value)) ? this.addLine(answer, fmt(t.web, { query: value }), 'smug') : undefined;
     if (!value || !wanted(kind, text)) return undefined;
     if (kind === 'media') return MEDIA_ACTIONS.has(value.toLowerCase()) ? this.media(value.toLowerCase(), answer) : undefined;
     // a song she picked: on YouTube, the right video (on Spotify if that's what you said)
@@ -1259,7 +1273,7 @@ export class Chat {
   // What she can do on the PC when you ask (Windows), and nothing else.
   powers() {
     const lines = [
-      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
+      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[video: WHAT]] (to watch something on YouTube: a YouTuber, a series, an episode or a title, like \'Bob Lennon la cité des sables\'; if they only name a YouTuber or a show, that is what they want to watch), [[search: QUERY]] (a web search in their browser), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
     ];
     lines.push('When the user asks you to send a message to someone on Discord: say in a few words that you will, and end your answer with [[send: discord | NAME | MESSAGE]], NAME being who to write to and MESSAGE the exact words to send, in their words. They get a button showing it, so never say it is already sent.');
     if (this.apps.length) {
@@ -1389,6 +1403,9 @@ function namedSite(text) {
 function wanted(kind, text) {
   const music = MUSIC_WORD.test(text) || LISTEN.test(text);
   if (kind === 'music') return music;
+  // a bare name ("Bob Lennon") is a request too, to a model that can tell a YouTuber from a question
+  if (kind === 'video') return text.trim().split(/\s+/).length <= 8 || /vid[ée]o|youtube|regarde|watch|[ée]pisode|montre|\bmets?\b|joue|play|\bpon\b|\bver\b|смотр|включи/i.test(text);
+  if (kind === 'search') return /cherche|recherche|search|google|busca|pesquis|найди|ищи|renseigne|c['’]est quoi|qui est|who is|what is/i.test(text);
   if (kind === 'media') return music || SOUND.test(text) || MEDIA_ASK.some(([, re]) => re.test(text));
   if (kind === 'site') return OPEN_ASK.test(text) || SITE.test(text);
   if (kind === 'close') return CLOSE_ASK.test(text);
