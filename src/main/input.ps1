@@ -31,6 +31,10 @@ public static class CapriInput {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 
   const uint EXTENDED = 1, KEYUP = 2, UNICODE = 4, SCANCODE = 8;
@@ -53,10 +57,18 @@ public static class CapriInput {
   // a window to the front (Windows only lets a program that just had the keyboard do it: a tap on Alt does)
   public static void Focus(long handle) {
     var h = new IntPtr(handle);
-    if (IsIconic(h)) ShowWindow(h, 9);
+    ShowWindow(h, IsIconic(h) ? 9 : 5);
     keybd_event(0x12, 0, 0, UIntPtr.Zero);
     keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    // her own window has the keyboard right now (she was just clicked): borrow its input queue, which
+    // is what lets another program's window come to the front
+    uint pid;
+    uint me = GetCurrentThreadId();
+    uint front = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    bool joined = front != 0 && front != me && AttachThreadInput(me, front, true);
+    BringWindowToTop(h);
     SetForegroundWindow(h);
+    if (joined) AttachThreadInput(me, front, false);
   }
 
   static void Mouse(uint flags, uint data) {
@@ -150,6 +162,7 @@ while ($true) {
         # only a program by name that Capri itself lists (messaging.js), never text from a message
         $p = Get-Process -Name ([string]$r.proc) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
         if ($p) { [CapriInput]::Focus([int64]$p.MainWindowHandle); $reply['found'] = $true } else { $reply['found'] = $false }
+        # a chat app kept in the tray has a process but no window: found stays false, and she starts it again
       }
       'text' { [CapriInput]::Text($utf8.GetString([Convert]::FromBase64String([string]$r.b64))) }
       default { throw "unknown op $($r.op)" }

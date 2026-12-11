@@ -63,26 +63,46 @@ function listed(data) {
   return { videos, channels };
 }
 
-async function page(url, fetchFn, signal) {
-  const res = await fetchFn(url, { headers: HEADERS, signal: signal || AbortSignal.timeout(8000) });
-  const data = pageData(await res.text());
-  return data ? listed(data) : { videos: [], channels: [] };
+// When the page's data can't be read as JSON (its format changes now and then), the videos straight
+// from the text: id, then the first title and channel name after it
+function rawVideos(html) {
+  const out = [];
+  const starts = [...html.matchAll(/"videoRenderer":\{"videoId":"([\w-]{11})"/g)];
+  starts.forEach((m, i) => {
+    const slice = html.slice(m.index, starts[i + 1]?.index ?? m.index + 6000);
+    const title = /"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/.exec(slice)?.[1];
+    const owner = /"ownerText":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"(?:,"navigationEndpoint":\{[^}]*?"browseId":"([\w-]+)")?/.exec(slice);
+    if (!title) return;
+    const un = (s) => { try { return JSON.parse(`"${s}"`); } catch { return s; } };
+    out.push({ id: m[1], title: un(title), channel: owner ? un(owner[1]) : '', channelId: owner?.[2] || '', live: false });
+  });
+  return out;
 }
 
-const search = (q, fetchFn, filter = '') => page(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}${filter}`, fetchFn);
+async function page(url, fetchFn, signal, log = () => {}) {
+  const res = await fetchFn(url, { headers: HEADERS, signal: signal || AbortSignal.timeout(8000) });
+  const html = await res.text();
+  const data = pageData(html);
+  let found = data ? listed(data) : { videos: [], channels: [] };
+  if (!found.videos.length) found = { ...found, videos: rawVideos(html) };
+  log(`page ${url.replace(/^https:\/\/www\.youtube\.com/, '').slice(0, 90)}: ${html.length} chars, ${data ? 'data ok' : 'no data'}, ${found.videos.length} videos, ${found.channels.length} channels${/consent|before you continue/i.test(html.slice(0, 20000)) && !found.videos.length ? ', CONSENT PAGE?' : ''}`);
+  return found;
+}
+
+const search = (q, fetchFn, filter = '', log) => page(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}${filter}`, fetchFn, null, log);
 
 // The channel that goes by that name: { id, name } or null. Its words all in the channel's name (spaces
 // and accents don't matter: "furiousjumper" is "Furious Jumper"), else what YouTube lists first.
-async function channelOf(name, fetchFn) {
-  const { channels } = await search(name, fetchFn, '&sp=EgIQAg%253D%253D'); // the "channels" filter
+async function channelOf(name, fetchFn, log) {
+  const { channels } = await search(name, fetchFn, '&sp=EgIQAg%253D%253D', log); // the "channels" filter
   const want = squash(name);
   const exact = channels.find((c) => squash(c.name) === want) || channels.find((c) => squash(c.name).includes(want));
   return exact || channels[0] || null;
 }
 
 // The newest video the channel has put up (not a Short, not a live that hasn't happened)
-async function latestOf(channel, fetchFn) {
-  const { videos } = await page(`https://www.youtube.com/channel/${channel.id}/videos`, fetchFn);
+async function latestOf(channel, fetchFn, log) {
+  const { videos } = await page(`https://www.youtube.com/channel/${channel.id}/videos`, fetchFn, null, log);
   const v = videos.find((x) => !x.live) || videos[0];
   return v && { ...v, channel: v.channel || channel.name };
 }
@@ -138,25 +158,28 @@ function pickBest(videos, query) {
 
 // { id, title, channel, episode, series } of the video to play, or null.
 // req: { query, channel, latest, episode, series }
-async function find(req, fetchFn = fetch) {
-  return describe(await locate(req, fetchFn));
+async function find(req, fetchFn = fetch, log = () => {}) {
+  const video = describe(await locate(req, fetchFn, log));
+  log(video ? `chose "${video.title}" (${video.channel}) ep ${video.episode}` : 'found nothing');
+  return video;
 }
 
-async function locate(req, fetchFn) {
+async function locate(req, fetchFn, log) {
   const { channel: asked = '', latest = false, episode = 0, series = '' } = req;
   const query = String(req.query || [series, asked].filter(Boolean).join(' ')).trim().slice(0, 200);
   if (latest && asked) {
-    const channel = await channelOf(asked, fetchFn);
-    const video = channel && await latestOf(channel, fetchFn);
+    const channel = await channelOf(asked, fetchFn, log);
+    log(channel ? `channel ${channel.name} (${channel.id})` : `no channel named "${asked}"`);
+    const video = channel && await latestOf(channel, fetchFn, log);
     if (video) return video;
   }
   if (episode) {
-    const { videos } = await search(`${asked} ${series} episode ${episode}`.trim(), fetchFn);
+    const { videos } = await search(`${asked} ${series} episode ${episode}`.trim(), fetchFn, '', log);
     const best = pickEpisode(videos, { episode, series, channel: asked });
     if (best && best.score >= 3) return best; // an episode 6 (or the right series on the right channel)
     return null;
   }
-  const { videos } = await search(query, fetchFn);
+  const { videos } = await search(query, fetchFn, '', log);
   return pickBest(videos, query);
 }
 

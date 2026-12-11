@@ -12,6 +12,8 @@ const { randomUUID } = require('node:crypto');
 
 const config = require('./config');
 const { TRAY, LANGS } = require('./labels');
+const debuglog = require('./debuglog');
+const updates = require('./updater');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
@@ -51,6 +53,7 @@ let demoTimer = null;
 let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
+let updater = null;
 let pcRun = null;    // the thing she is doing on the PC for you: { abort, task } (agent.js)
 let messageBusy = false; // a message is being sent for you (messaging.js)
 let pcInput = null;  // her hands (pcinput.js), started with the first thing
@@ -136,6 +139,7 @@ async function startAgent(task) {
   pcRun = { abort, task: task.trim() };
   overlay?.setContentProtection(true); // she is not in what she sees
   rebuildTray();
+  debuglog.log('agent', 'start', pcRun.task);
   sendPc({ phase: 'start', task: pcRun.task });
   agent.run({
     task: pcRun.task,
@@ -147,7 +151,7 @@ async function startAgent(task) {
       capture: captureScreen,
       input: pcInput,
       title: () => pcInput.title(),
-      emit: sendPc,
+      emit: (status) => { if (status.phase === 'step') debuglog.log('agent', `step ${status.n}: ${status.text}`); sendPc(status); },
     },
   }).then((result) => result, (err) => ({ outcome: 'error', summary: err.message, steps: 0 })).then((result) => {
     pcRun = null;
@@ -155,6 +159,7 @@ async function startAgent(task) {
     pcInput?.stop();
     pcInput = null;
     rebuildTray();
+    debuglog.log('agent', `end: ${result.outcome} after ${result.steps} steps`, result.summary || '');
     sendPc({ phase: 'end', ...result });
   });
   return { ok: true };
@@ -475,6 +480,12 @@ function rebuildTray() {
         { label: pcRun ? t.pcStop : t.pcIdle, enabled: Boolean(pcRun), click: stopAgent },
       ],
     },
+    {
+      label: updater?.state.ready ? t.updReady.replace('{v}', updater.state.ready) : t.updCheck,
+      click: () => (updater?.state.ready ? updater.install() : updater?.check().then(rebuildTray)),
+    },
+    { label: t.updAuto, type: 'checkbox', checked: cfg.autoUpdate !== false, click: (item) => updateConfig({ autoUpdate: item.checked }) },
+    { label: t.logOpen, click: () => debuglog.path() && shell.showItemInFolder(debuglog.path()) },
     {
       label: t.mic,
       submenu: [
@@ -1001,14 +1012,25 @@ function registerIpc() {
     messageBusy = true;
     const input = new Input();
     try {
+      const t = TRAY[resolveLang(config.load().lang)];
       return await messaging.send({ app: chatApp, name, text }, {
         input,
+        log: (line) => debuglog.log('message', line),
+        // the window names someone close to who you asked for: you decide, seeing what she sees
+        confirm: async ({ name: asked, conversation }) => {
+          const { response } = await dialog.showMessageBox({
+            type: 'question', title: 'Capri', message: t.dmCloseTitle.replace('{name}', asked),
+            detail: t.dmCloseBody.replace('{name}', asked).replace('{seen}', conversation), buttons: [t.dmCloseYes, t.pcCancel], defaultId: 1, cancelId: 1, noLink: true,
+          });
+          return response === 0;
+        },
         launchApp: async (wanted) => {
           const item = await launch.find(wanted).catch(() => null);
           if (item) await launch.launch(item).catch(() => {});
         },
       });
     } catch (err) {
+      debuglog.log('message', `error: ${err.message}`);
       return { ok: false, code: 'failed', error: err.message };
     } finally {
       input.stop();
@@ -1277,11 +1299,14 @@ function main() {
 
   app.whenReady().then(() => {
     if (!['codex', 'claude'].includes(config.load().assistant)) config.save({ assistant: activeAssistant().id });
+    debuglog.init(app.getPath('userData'));
+    debuglog.log('app', `Capri ${app.getVersion()} started (${process.platform}, packaged: ${app.isPackaged})`);
     serveProtocol();
     guardPermissions();
     registerIpc();
     createOverlay();
     createTray();
+    updater = updates.start({ enabled: () => config.load().autoUpdate !== false, onChange: rebuildTray });
     windowWatch = startWindowWatch({
       overlay,
       onUpdate: (data) => {

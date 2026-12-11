@@ -2,9 +2,11 @@
 
 // Sending a message for you in a chat app that is installed on this PC (Windows), when you ask her to
 // and click the button: she brings the app to the front, opens the conversation with the app's own quick
-// search (Discord: Ctrl+K), checks in the window's title that it IS the person you named, types the
-// message and presses Enter. Nothing is sent to anyone else: if the title doesn't name them, she
-// presses Escape and tells you.
+// search (Discord: Ctrl+K, "@" for people only), checks in the window's title that it IS the person you
+// named, types the message and presses Enter. Nothing is sent to anyone else:
+//  - the title names them: it goes;
+//  - it names someone close ("Bill" and "Billy_valo"): you are asked, with the name she sees;
+//  - it names anyone else: she presses Escape and tells you.
 //
 // This is the "keyboard only" kind of thing (no screen reading), so it is there in her simple mode too.
 
@@ -12,10 +14,30 @@ const { typedProblem } = require('./pcsafety');
 const { parseKeys } = require('./pcinput');
 
 const RECIPES = {
-  discord: { proc: 'Discord', launch: 'discord', search: 'ctrl+k', title: /discord/i },
+  discord: { proc: 'Discord', launch: 'discord', search: 'ctrl+k', people: '@', title: /discord/i },
 };
 
 const MAX_TEXT = 500;
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+// The conversation's name in a window title: "@Bill - Discord", "(3) Bill | Discord" -> "bill"
+function conversation(title) {
+  return norm(String(title || '').replace(/discord/gi, '').replace(/\(\d+\)/g, ''));
+}
+
+// 'yes' (their name is in the title), 'close' (looks like them: a nickname, one letter off), or 'no'
+function sameName(name, title) {
+  const who = norm(name);
+  const seen = conversation(title);
+  if (!who || !seen) return 'no';
+  const squash = (s) => s.replace(/ /g, '');
+  if (` ${seen} `.includes(` ${who} `) || squash(seen) === squash(who)) return 'yes';
+  if (squash(seen).includes(squash(who))) return 'close'; // "Bill" in "Billy_valo": maybe not him
+  const first = who.split(' ')[0];
+  if (first.length >= 3 && seen.split(' ').some((w) => w.startsWith(first.slice(0, 3)) || first.startsWith(w.slice(0, 3)) && w.length >= 3)) return 'close';
+  return 'no';
+}
 
 // Why this message may not be sent (a short word), or null
 function problem({ app, name, text }) {
@@ -30,45 +52,59 @@ function problem({ app, name, text }) {
   return null;
 }
 
-async function send({ app, name, text }, { input, launchApp, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function send({ app, name, text }, { input, launchApp, confirm, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const bad = problem({ app, name, text });
   if (bad) return { ok: false, code: bad };
   const recipe = RECIPES[app];
   const who = name.trim();
   const message = text.trim();
-  const fail = (code, title = '') => ({ ok: false, code, title });
+  const fail = (code, title = '') => { log(`failed: ${code} (window: "${title}")`); return { ok: false, code, title }; };
 
-  // the app in front (started first if it isn't running: it can take a while)
-  let found = (await input.focus(recipe.proc)).found;
-  if (!found) {
-    await launchApp(recipe.launch);
-    for (let i = 0; i < 40 && !found; i++) {
-      await sleep(1000);
-      found = (await input.focus(recipe.proc)).found;
+  // the app in front: started first if it isn't running, started again if it only sits in the tray (its
+  // window is gone, and starting it again shows it), and its window asked for twice
+  const front = async () => {
+    let found = (await input.focus(recipe.proc)).found;
+    if (!found) {
+      log('no window: starting it');
+      await launchApp(recipe.launch);
+      for (let i = 0; i < 40 && !found; i++) {
+        await sleep(1000);
+        found = (await input.focus(recipe.proc)).found;
+      }
+      if (!found) return false;
+      await sleep(3000); // it has a window, not yet its conversations
     }
-    if (!found) return fail('noapp');
-    await sleep(3000); // it has a window, not yet its conversations
-  }
-  await sleep(500);
-  let title = await input.title();
-  if (!recipe.title.test(title)) {
+    await sleep(500);
+    return recipe.title.test(await input.title());
+  };
+  let ready = await front();
+  for (let i = 0; i < 2 && !ready; i++) {
+    log('in front? no, trying again');
     await input.focus(recipe.proc);
-    await sleep(700);
-    title = await input.title();
-    if (!recipe.title.test(title)) return fail('focus', title);
+    await sleep(900);
+    ready = recipe.title.test(await input.title());
+    if (!ready && i === 1) {
+      await launchApp(recipe.launch); // starting it again brings its window up
+      await sleep(2500);
+      ready = recipe.title.test(await input.title());
+    }
   }
+  if (!ready) return fail((await input.focus(recipe.proc)).found ? 'focus' : 'noapp', await input.title());
 
-  // the conversation: the app's quick search, the name, the first result
+  // the conversation: the app's quick search, "@" and the name (people only), the first result
   await input.keys(parseKeys(recipe.search));
-  await sleep(600);
-  await input.type(who);
-  await sleep(1000);
+  await sleep(700);
+  await input.type(`${recipe.people}${who}`);
+  await sleep(1200);
   await input.keys([13]);
-  await sleep(1000);
+  await sleep(1200);
 
   // is it them? the window's title names the conversation
-  title = await input.title();
-  if (!recipe.title.test(title) || !title.toLowerCase().includes(who.toLowerCase())) {
+  const title = await input.title();
+  let match = recipe.title.test(title) ? sameName(who, title) : 'no';
+  log(`opened "${title}" for "${who}": ${match}`);
+  if (match === 'close' && confirm && await confirm({ name: who, title, conversation: conversation(title) })) match = 'yes';
+  if (match !== 'yes') {
     await input.keys([27]);
     return fail('wrong', title);
   }
@@ -76,7 +112,8 @@ async function send({ app, name, text }, { input, launchApp, sleep = (ms) => new
   await sleep(200);
   await input.keys([13]);
   await sleep(300);
+  log('sent');
   return { ok: true };
 }
 
-module.exports = { send, problem, RECIPES };
+module.exports = { send, problem, sameName, conversation, RECIPES };

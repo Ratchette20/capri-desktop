@@ -11,6 +11,7 @@ const { randomUUID } = require('node:crypto');
 const { app, shell } = require('electron');
 const { powershell } = require('./apps');
 const videos = require('./video');
+const { log } = require('./debuglog');
 
 const WIN = process.platform === 'win32';
 // not things to open from a chat: uninstallers, help pages and the like
@@ -250,10 +251,10 @@ async function youtube(query) {
   const search = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
   let video = null;
   try {
-    const best = await videos.find({ query: q });
+    const best = await videos.find({ query: q }, fetch, (m) => log('youtube', m));
     if (best) return openVideo(best, search);
-  } catch {
-    // fall back on the first result below
+  } catch (err) {
+    log('youtube', `failed: ${err.message}`, q); // falls back on the first result below
   }
   try {
     const res = await fetch(search, {
@@ -279,9 +280,9 @@ async function watch(req) {
   if (!ask.channel && !ask.series && !ask.query) return null;
   let video = null;
   try {
-    video = await videos.find(ask);
-  } catch {
-    // offline or YouTube changed its page
+    video = await videos.find(ask, fetch, (m) => log('watch', m));
+  } catch (err) {
+    log('watch', `failed: ${err.message}`, ask); // offline, or YouTube changed its page
   }
   const q = ask.query || [ask.series, ask.channel, ask.episode ? `episode ${ask.episode}` : ''].filter(Boolean).join(' ');
   await shell.openExternal(video ? `https://www.youtube.com/watch?v=${video.id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);

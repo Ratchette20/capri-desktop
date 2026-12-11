@@ -44,7 +44,7 @@ test('sends when the window names the person', async () => {
   const input = fakeInput({ titles: ['Discord', '@Bill - Discord'] });
   const res = await send(dm, deps(input));
   assert.equal(res.ok, true);
-  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['Bill', 'vien valorant']);
+  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['@Bill', 'vien valorant']);
 });
 
 test('wrong conversation: Escape, and the message is never typed', async () => {
@@ -52,11 +52,34 @@ test('wrong conversation: Escape, and the message is never typed', async () => {
   const res = await send(dm, deps(input));
   assert.equal(res.ok, false);
   assert.equal(res.code, 'wrong');
-  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['Bill']);
+  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['@Bill']);
   assert.deepEqual(input.calls.at(-1), ['keys', [27]]);
 });
 
 test('no Discord window at all', async () => {
   const res = await send(dm, deps(fakeInput({ titles: ['x'], found: false })));
   assert.equal(res.code, 'noapp');
+});
+
+test('a close name asks you first, with the name she sees', async () => {
+  const asked = [];
+  const yes = { ...deps(fakeInput({ titles: ['Discord', '@Billy_valo - Discord'] })), confirm: async (c) => { asked.push(c); return true; } };
+  assert.equal((await send(dm, yes)).ok, true);
+  assert.equal(asked[0].title, '@Billy_valo - Discord');
+  const input = fakeInput({ titles: ['Discord', '@Billy_valo - Discord'] });
+  const no = { ...deps(input), confirm: async () => false };
+  const res = await send(dm, no);
+  assert.equal(res.code, 'wrong');
+  assert.deepEqual(input.calls.at(-1), ['keys', [27]]);
+  assert.equal(input.calls.some((c) => c[0] === 'type' && c[1] === 'vien valorant'), false);
+});
+
+test('sameName: yes, close, no', () => {
+  const { sameName } = require('../src/main/messaging');
+  assert.equal(sameName('Bill', '@Bill - Discord'), 'yes');
+  assert.equal(sameName('Bill', '(2) Bill Gates | Discord'), 'yes');
+  assert.equal(sameName('Bill', '@Billy_valo - Discord'), 'close');
+  assert.equal(sameName('Bill', '#general | Mon serveur - Discord'), 'no');
+  assert.equal(sameName('Bill', '@Paul - Discord'), 'no');
+  assert.equal(sameName('Bill', 'Discord'), 'no');
 });

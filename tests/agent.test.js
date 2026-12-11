@@ -41,9 +41,9 @@ function setup(replies, over = {}) {
 const acts = (calls) => calls.filter((c) => c[0] !== 'ask');
 
 test('a click lands where the AI pointed, in physical pixels of that screen, then she finishes', async () => {
-  const { calls, events, deps } = setup([reply({ type: 'click', x: 500, y: 250, target: 'Play' }), reply({ type: 'done', summary: 'played' })]);
+  const { calls, events, deps } = setup([reply({ type: 'click', x: 500, y: 250, target: 'Play' }), reply({ type: 'done', summary: 'played' }), reply({ type: 'done', summary: 'played' })]);
   const out = await run({ task: 'play', deps });
-  assert.deepEqual(out, { outcome: 'done', summary: 'played', steps: 1 });
+  assert.deepEqual(out, { outcome: 'done', summary: 'played', steps: 2 });
   assert.deepEqual(acts(calls), [['click', 1100, 250, 'left', 1]]);
   assert.deepEqual(events.map((e) => e.text), ['click Play']);
 });
@@ -78,7 +78,7 @@ test('she never types a card number, nor presses system keys', async () => {
 test('keys, text, scroll and drag are done', async () => {
   const { calls, deps } = setup([
     reply({ type: 'key', keys: 'ctrl+s' }), reply({ type: 'key', keys: 'w', hold_ms: 500 }), reply({ type: 'type', text: 'héllo' }),
-    reply({ type: 'scroll', x: 500, y: 500, amount: -3 }), reply({ type: 'drag', x: 0, y: 0, x2: 1000, y2: 1000 }), reply({ type: 'done', summary: '' }),
+    reply({ type: 'scroll', x: 500, y: 500, amount: -3 }), reply({ type: 'drag', x: 0, y: 0, x2: 1000, y2: 1000 }), reply({ type: 'done', summary: '' }), reply({ type: 'done', summary: '' }),
   ]);
   assert.equal((await run({ task: 'x', deps, watchMouse: false })).outcome, 'done');
   assert.deepEqual(acts(calls), [['keys', [17, 83], 60], ['keys', [87], 500], ['type', 'héllo'], ['scroll', 1100, 500, -3], ['drag', 100, 0, 2100, 1000]]);
@@ -100,13 +100,13 @@ test('Ctrl+Alt+X (the abort signal) stops her', async () => {
 test('replies that are not JSON are retried, then she gives up', async () => {
   const bad = setup(['hmm', 'nope', 'still no']);
   assert.equal((await run({ task: 'x', deps: bad.deps })).outcome, 'error');
-  const fine = setup(['hmm', '```json\n' + reply({ type: 'done', summary: 'ok' }) + '\n```']);
+  const fine = setup(['hmm', '```json\n' + reply({ type: 'done', summary: 'ok' }) + '\n```', reply({ type: 'done', summary: 'ok' })]);
   assert.equal((await run({ task: 'x', deps: fine.deps })).outcome, 'done');
 });
 
 test('a busy AI is waited for, an error is reported', async () => {
   const busy = Object.assign(new Error('busy'), { code: 'busy' });
-  const a = setup([busy, reply({ type: 'done', summary: 'ok' })]);
+  const a = setup([busy, reply({ type: 'done', summary: 'ok' }), reply({ type: 'done', summary: 'ok' })]);
   assert.equal((await run({ task: 'x', deps: a.deps })).outcome, 'done');
   const b = setup([new Error('no key')]);
   assert.deepEqual(await run({ task: 'x', deps: b.deps }), { outcome: 'error', summary: 'no key', steps: 0 });
@@ -198,4 +198,18 @@ test('vision: pictures go to the OpenAI-style endpoint, and only to servers that
   } finally {
     global.fetch = real;
   }
+});
+
+test('a first "done" is checked: a game still going makes her play on', async () => {
+  const { calls, deps } = setup([
+    reply({ type: 'click', x: 100, y: 100, target: 'cell 1' }),
+    reply({ type: 'done', summary: 'played a move' }),   // too early
+    reply({ type: 'click', x: 500, y: 500, target: 'center cell' }),
+    reply({ type: 'done', summary: 'I won' }),            // asked again
+    reply({ type: 'done', summary: 'I won' }),
+  ]);
+  const out = await run({ task: 'play tic-tac-toe', deps, watchMouse: false });
+  assert.equal(out.outcome, 'done');
+  assert.equal(out.summary, 'I won');
+  assert.equal(acts(calls).length, 2);
 });

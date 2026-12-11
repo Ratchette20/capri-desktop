@@ -1,6 +1,6 @@
 {
   "name": "capri-desktop",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Capri, the Project Capricorn construct, living on your desktop and narrating what Claude Code is doing.",
   "author": "mochiiwuff",
   "repository": "github:mochiiwuff/capri-desktop",
@@ -39,10 +39,12 @@
   },
   "dependencies": {
     "@fontsource/chakra-petch": "^5.3.0",
-    "@fontsource/jetbrains-mono": "^5.3.0"
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "electron-updater": "^6.8.11"
   },
   "build": {
     "appId": "capri.desktop",
+    "publish": [{ "provider": "github", "owner": "Ratchette20", "repo": "capri-desktop", "releaseType": "release" }],
     "productName": "Capri",
     "files": [
       "src/**",

@@ -31,6 +31,7 @@ const DEFAULTS = {
   theme: 'nightcity', // her windows: 'nightcity' (the cyberpunk.net HUD) or 'classic' (her first ones, violet)
   motion: 'auto',    // her animations: 'auto' (like Windows' animation effects), 'full' or 'reduced'
   motionAsked: false, // she asked once, Windows' animations being off, whether to move anyway
+  autoUpdate: true,  // the installed app looks for a new version on GitHub (updater.js)
   pcMode: 'simple',  // what she may do on the PC: 'simple' (open apps, music) or 'full' (also see the screen, click, type, play)
   agentMax: 80,      // most steps she takes for one thing you asked in full mode
   agentWatchMouse: true, // she stops when you take the mouse back

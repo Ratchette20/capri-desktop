@@ -79,3 +79,10 @@ test('find: a free description picks the video that holds the most of its words'
   assert.equal(ep.episode, 6);
   assert.equal(ep.series, 'ARK');
 });
+
+test('find: still works when the page data cannot be read as JSON', async () => {
+  const broken = '<html>var ytInitialData = {oops "videoRenderer":{"videoId":"abcdefghijk","thumbnail":{},"title":{"runs":[{"text":"La cité des sables"}]},"ownerText":{"runs":[{"text":"Bob Lennon","navigationEndpoint":{"browseEndpoint":{"browseId":"UCbob"}}}]}} </html>';
+  const v = await find({ query: 'bob lennon la cité des sables' }, fakeFetch({ 'results?search_query': broken }));
+  assert.equal(v.id, 'abcdefghijk');
+  assert.equal(v.channel, 'Bob Lennon');
+});
