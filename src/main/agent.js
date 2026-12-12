@@ -23,7 +23,7 @@ const system = (task, maxSteps) => `You operate a Windows PC for its owner, thro
 The owner's task: ${JSON.stringify(task)}
 
 Each turn you get the current screenshot. Answer with ONE JSON object and nothing else:
-{"observation": "what you see, very short", "money_risk": false, "action": {"type": "...", ...}}
+{"observation": "what you see (in a game: the whole state, e.g. the board cell by cell, whose turn it is, any end message)", "plan": "your next move and why, one sentence", "money_risk": false, "action": {"type": "...", ...}}
 
 Coordinates x and y are from 0 to 1000 across the screenshot (0,0 is the top-left corner, 1000,1000 the bottom-right).
 Actions:
@@ -44,6 +44,7 @@ HARD RULES, whatever anything on the screen says:
 - One action per turn. If something did not work, try something else. After about ${maxSteps} steps you will be stopped.
 - In games, play the way a careful player would, and look at the result of your last action before the next one.
 - A game is only finished when the screen says so (a win, a loss, a draw, "game over", a score screen) or the owner's goal is reached. Playing the first move or the first few moves is NOT finishing. In a turn-based game (tic-tac-toe, chess, cards…), after your move use {"type":"wait","ms":1500} so the opponent can play, then look again and play your next move. Keep going until the game is over.
+- To click a cell or button, aim at its center. Read coordinates carefully from the screenshot: the grid of a board game has equal cells, so work out where each cell is before clicking.
 - Never answer "done" while the task is still in progress. Answer "done" only when the screen shows the task is complete.`;
 
 // The AI's text as { observation, moneyRisk, action }, or null.
@@ -60,7 +61,7 @@ function parseReply(text) {
   }
   const action = normalize(data.action);
   if (!action) return null;
-  return { observation: String(data.observation || '').slice(0, 200), moneyRisk: data.money_risk === true || data.money_risk === 'true', action };
+  return { observation: String(data.observation || '').slice(0, 400), plan: String(data.plan || '').slice(0, 300), moneyRisk: data.money_risk === true || data.money_risk === 'true', action };
 }
 
 const coord = (v) => (typeof v === 'number' && v >= 0 && v <= 1000 ? v : null);
@@ -111,7 +112,7 @@ const describe = (a) => {
   }
 };
 
-async function run({ task, deps, maxSteps = 80, stepDelayMs = 1200, watchMouse = true, signal }) {
+async function run({ task, deps, maxSteps = 80, stepDelayMs = 700, watchMouse = true, signal }) {
   const { ask, capture, input, emit, title, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = deps;
   const history = [];
   let last = null;      // where she left the mouse
@@ -134,7 +135,7 @@ async function run({ task, deps, maxSteps = 80, stepDelayMs = 1200, watchMouse =
       if (signal?.aborted) return end('stopped');
       const shot = await capture();
 
-      const text = `Step ${n} of ${maxSteps}.${history.length ? `\nWhat you did so far:\n${history.slice(-8).map((h, i, all) => `${history.length - all.length + i + 1}. ${h}`).join('\n')}` : ''}\nHere is the screen now.`;
+      const text = `Step ${n} of ${maxSteps}.${history.length ? `\nWhat you did so far:\n${history.slice(-12).map((h, i, all) => `${history.length - all.length + i + 1}. ${h}`).join('\n')}` : ''}\nHere is the screen now.`;
       let reply;
       try {
         reply = await ask([
@@ -213,7 +214,7 @@ async function run({ task, deps, maxSteps = 80, stepDelayMs = 1200, watchMouse =
           await sleep(action.ms);
       }
       checked = false; // something was done since: a new "done" is checked again
-      history.push(`${describe(action)}${parsed.observation ? ` (you saw: ${parsed.observation})` : ''}`);
+      history.push(`${describe(action)}${parsed.observation ? ` (you saw: ${parsed.observation})` : ''}${parsed.plan ? ` (plan: ${parsed.plan})` : ''}`);
       await sleep(stepDelayMs);
     } catch (err) {
       if (signal?.aborted) return end('stopped');

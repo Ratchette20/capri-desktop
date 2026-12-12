@@ -131,8 +131,14 @@ async function startAgent(task) {
   if (typeof task !== 'string' || !task.trim() || task.length > 500) return { ok: false, code: 'bad' };
   const full = llmConfig(cfg);
   if (llm.PROVIDERS[full.provider]?.kind) return { ok: false, code: 'novision' };
-  const model = pickModel(cfg) || cfg.chatModel;
+  const chat = pickModel(cfg) || cfg.chatModel;
+  // playing and clicking want a sharper model than chatting: the one set as agentModel, else (Gemini)
+  // a full Flash when she chats on a Lite
+  const model = (cfg.agentModel && cfg.agentModel.trim())
+    || (/lite/i.test(chat || '') && chatModels?.find((m) => !/lite|preview|exp/i.test(m) && /flash|pro/i.test(m)))
+    || chat;
   if (!model) return { ok: false, code: 'nomodel' };
+  debuglog.log('agent', `model ${model}${model !== chat ? ` (she chats on ${chat})` : ''}`);
 
   pcInput = pcInput || new Input();
   const abort = new AbortController();

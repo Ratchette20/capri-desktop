@@ -33,7 +33,8 @@ const DEFAULTS = {
   motionAsked: false, // she asked once, Windows' animations being off, whether to move anyway
   autoUpdate: true,  // the installed app looks for a new version on GitHub (updater.js)
   pcMode: 'simple',  // what she may do on the PC: 'simple' (open apps, music) or 'full' (also see the screen, click, type, play)
-  agentMax: 80,      // most steps she takes for one thing you asked in full mode
+  agentMax: 80,
+  agentModel: '',    // the model that plays and clicks; empty = a full Flash instead of a Lite, else her chat model      // most steps she takes for one thing you asked in full mode
   agentWatchMouse: true, // she stops when you take the mouse back
   micId: '',         // the microphone she listens with ('' = the one Windows picks)
   micAuto: true,     // what you say is sent to her as soon as you stop talking (off: it lands in the text box)

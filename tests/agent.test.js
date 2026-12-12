@@ -132,7 +132,7 @@ test('replies are read strictly', () => {
   assert.equal(parseReply('{"action":{"type":"key","keys":"banana"}}'), null);
   assert.equal(parseReply('{"action":{"type":"type","text":"' + 'a'.repeat(300) + '"}}'), null);
   assert.equal(parseReply('no json'), null);
-  assert.deepEqual(parseReply('{"observation":"o","money_risk":true,"action":{"type":"wait","ms":10}}'), { observation: 'o', moneyRisk: true, action: { type: 'wait', ms: 200 } });
+  assert.deepEqual(parseReply('{"observation":"o","money_risk":true,"action":{"type":"wait","ms":10}}'), { observation: 'o', plan: '', moneyRisk: true, action: { type: 'wait', ms: 200 } });
 });
 
 test('key names turn into virtual keys', () => {
