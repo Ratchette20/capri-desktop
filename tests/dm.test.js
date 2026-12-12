@@ -52,7 +52,7 @@ test('wrong conversation: Escape, and the message is never typed', async () => {
   const res = await send(dm, deps(input));
   assert.equal(res.ok, false);
   assert.equal(res.code, 'wrong');
-  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['@Bill']);
+  assert.equal(input.calls.some((c) => c[0] === 'type' && c[1] === 'vien valorant'), false);
   assert.deepEqual(input.calls.at(-1), ['keys', [27]]);
 });
 
@@ -61,17 +61,58 @@ test('no Discord window at all', async () => {
   assert.equal(res.code, 'noapp');
 });
 
-test('a close name asks you first, with the name she sees', async () => {
-  const asked = [];
-  const yes = { ...deps(fakeInput({ titles: ['Discord', '@Billy_valo - Discord'] })), confirm: async (c) => { asked.push(c); return true; } };
-  assert.equal((await send(dm, yes)).ok, true);
-  assert.equal(asked[0].title, '@Billy_valo - Discord');
-  const input = fakeInput({ titles: ['Discord', '@Billy_valo - Discord'] });
-  const no = { ...deps(input), confirm: async () => false };
-  const res = await send(dm, no);
+// a Discord whose quick search proposes these conversations, in order, for what is typed
+const discord = (results, { start = 'Discord' } = {}) => {
+  const calls = [];
+  let title = start;
+  let nth = 0;
+  return {
+    calls,
+    focus: async () => ({ found: true }),
+    title: async () => title,
+    keys: async (k) => {
+      calls.push(['keys', k]);
+      if (k[0] === 40) nth++;
+      if (k[0] === 13 && calls.some((c) => c[0] === 'type')) { title = results[Math.min(nth, results.length - 1)]; nth = 0; }
+      if (k[0] === 27) title = 'Discord';
+    },
+    type: async (t) => calls.push(['type', t]),
+  };
+};
+const typed = (input) => input.calls.filter((c) => c[0] === 'type').map((c) => c[1]);
+
+test('not exactly who you named: Discord proposes, you pick, then it is sent', async () => {
+  const input = discord(['@Wishcard_FR - Discord', '#wishcard | Serveur - Discord', '@Wish - Discord']);
+  let proposed;
+  const res = await send({ app: 'discord', name: 'Wishcard', text: 'salut' }, { ...deps(input), choose: async (found) => { proposed = found; return 0; } });
+  assert.equal(res.ok, true);
+  assert.equal(res.confirmed, true);
+  assert.equal(res.seen, 'wishcard_fr');
+  assert.equal(proposed.length >= 2, true);
+  assert.equal(typed(input).at(-1), 'salut');
+});
+
+test('you cancel: Escape, and the message is never typed', async () => {
+  const input = discord(['@Wishcard_FR - Discord']);
+  const res = await send({ app: 'discord', name: 'Wishcard', text: 'salut' }, { ...deps(input), choose: async () => -1 });
   assert.equal(res.code, 'wrong');
+  assert.equal(typed(input).includes('salut'), false);
   assert.deepEqual(input.calls.at(-1), ['keys', [27]]);
-  assert.equal(input.calls.some((c) => c[0] === 'type' && c[1] === 'vien valorant'), false);
+});
+
+test('nothing found at all: nothing is sent', async () => {
+  const input = discord(['Discord']);
+  const res = await send({ app: 'discord', name: 'Wishcard', text: 'salut' }, { ...deps(input), choose: async () => 0 });
+  assert.equal(res.ok, false);
+  assert.equal(typed(input).includes('salut'), false);
+});
+
+test('parseSend: no Discord named, no text yet, other apps refused', async () => {
+  const { parseSend } = await import('../src/renderer/js/dm.js');
+  assert.deepEqual(parseSend('envoie un message à Wishcard'), { app: 'discord', name: 'Wishcard', text: null });
+  assert.deepEqual(parseSend('envoie un message à Wishcard disant salut ça va'), { app: 'discord', name: 'Wishcard', text: 'salut ça va' });
+  assert.equal(parseSend('envoie un message whatsapp à Maman'), null);
+  assert.equal(parseSend('écris-moi un poème'), null);
 });
 
 test('sameName: yes, close, no', () => {

@@ -19,7 +19,8 @@ const RECIPES = {
 
 const MAX_TEXT = 500;
 
-const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// lower case, no accents, words apart; "_" and "." stay (they are part of a username: "Bill_FR" is not "Bill")
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}_.]+/gu, ' ').trim();
 
 // The conversation's name in a window title: "@Bill - Discord", "(3) Bill | Discord" -> "bill"
 function conversation(title) {
@@ -52,7 +53,7 @@ function problem({ app, name, text }) {
   return null;
 }
 
-async function send({ app, name, text }, { input, launchApp, confirm, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function send({ app, name, text }, { input, launchApp, choose, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const bad = problem({ app, name, text });
   if (bad) return { ok: false, code: bad };
   const recipe = RECIPES[app];
@@ -91,29 +92,60 @@ async function send({ app, name, text }, { input, launchApp, confirm, log = () =
   }
   if (!ready) return fail((await input.focus(recipe.proc)).found ? 'focus' : 'noapp', await input.title());
 
-  // the conversation: the app's quick search, "@" and the name (people only), the first result
-  await input.keys(parseKeys(recipe.search));
-  await sleep(700);
-  await input.type(`${recipe.people}${who}`);
-  await sleep(1200);
-  await input.keys([13]);
-  await sleep(1200);
+  // the conversation: the app's quick search, "@" and the name (people only), the nth result
+  const down = parseKeys('down');
+  const open = async (people, nth) => {
+    await input.keys(parseKeys(recipe.search));
+    await sleep(700);
+    await input.type(`${people ? recipe.people : ''}${who}`);
+    await sleep(1200);
+    for (let i = 0; i < nth; i++) { await input.keys(down); await sleep(200); }
+    await input.keys([13]);
+    await sleep(1200);
+    return input.title();
+  };
+  const deliver = async (confirmed, seen) => {
+    await input.type(message);
+    await sleep(200);
+    await input.keys([13]);
+    await sleep(300);
+    log('sent');
+    return { ok: true, confirmed, seen };
+  };
 
   // is it them? the window's title names the conversation
-  const title = await input.title();
+  let title = await open(true, 0);
   let match = recipe.title.test(title) ? sameName(who, title) : 'no';
   log(`opened "${title}" for "${who}": ${match}`);
-  if (match === 'close' && confirm && await confirm({ name: who, title, conversation: conversation(title) })) match = 'yes';
-  if (match !== 'yes') {
+  if (match === 'yes') return deliver(false, conversation(title));
+
+  // not exactly who you named: what the app's search offers, for you to pick (a friend, a nickname, a
+  // channel); nothing is typed to anyone until you have picked
+  const found = [];
+  const seen = new Set();
+  for (const people of [true, false]) {
+    for (let nth = 0; nth < 3 && found.length < 3; nth++) {
+      title = (people && nth === 0) ? title : await open(people, nth);
+      const name = conversation(title);
+      if (!recipe.title.test(title) || !name || seen.has(name)) continue;
+      seen.add(name);
+      found.push({ title, conversation: name, people, nth });
+    }
+    if (found.length) break;
+  }
+  log(`candidates: ${found.map((f) => f.title).join(' | ') || 'none'}`);
+  const pick = found.length && choose ? await choose(found, who) : -1;
+  if (pick < 0 || !found[pick]) {
+    await input.keys([27]);
+    return fail('wrong', found[0]?.title || title);
+  }
+  const chosen = found[pick];
+  title = await open(chosen.people, chosen.nth); // back to the one you picked
+  if (conversation(title) !== chosen.conversation) {
     await input.keys([27]);
     return fail('wrong', title);
   }
-  await input.type(message);
-  await sleep(200);
-  await input.keys([13]);
-  await sleep(300);
-  log('sent');
-  return { ok: true };
+  return deliver(true, chosen.conversation);
 }
 
 module.exports = { send, problem, sameName, conversation, RECIPES };

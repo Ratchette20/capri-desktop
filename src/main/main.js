@@ -1012,23 +1012,32 @@ function registerIpc() {
     messageBusy = true;
     const input = new Input();
     try {
-      const t = TRAY[resolveLang(config.load().lang)];
-      return await messaging.send({ app: chatApp, name, text }, {
+      const cfg = config.load();
+      const t = TRAY[resolveLang(cfg.lang)];
+      const key = String(name || '').trim().toLowerCase();
+      const res = await messaging.send({ app: chatApp, name: cfg.dmAliases?.[key] || name, text }, {
         input,
         log: (line) => debuglog.log('message', line),
-        // the window names someone close to who you asked for: you decide, seeing what she sees
-        confirm: async ({ name: asked, conversation }) => {
-          const { response } = await dialog.showMessageBox({
-            type: 'question', title: 'Capri', message: t.dmCloseTitle.replace('{name}', asked),
-            detail: t.dmCloseBody.replace('{name}', asked).replace('{seen}', conversation), buttons: [t.dmCloseYes, t.pcCancel], defaultId: 1, cancelId: 1, noLink: true,
-          });
-          return response === 0;
-        },
         launchApp: async (wanted) => {
           const item = await launch.find(wanted).catch(() => null);
           if (item) await launch.launch(item).catch(() => {});
         },
+        // not exactly who you named: Discord's own suggestions, and you pick (or cancel)
+        choose: async (found, asked) => {
+          const shown = (f) => (f.title.replace(/\s*[-|–]\s*Discord\s*$/i, '').trim() || f.conversation).slice(0, 60);
+          const { response } = await dialog.showMessageBox({
+            type: 'question', title: 'Capri', message: t.dmCloseTitle.replace('{name}', asked),
+            detail: t.dmPickBody.replace('{name}', asked), buttons: [...found.map(shown), t.pcCancel], defaultId: found.length, cancelId: found.length, noLink: true,
+          });
+          return response < found.length ? response : -1;
+        },
       });
+      // the one you picked is remembered for next time ("wishcard" is "Wishcard_FR")
+      if (res.ok && res.confirmed && key) {
+        const aliases = { ...(cfg.dmAliases || {}), [key]: res.seen };
+        config.save({ dmAliases: Object.fromEntries(Object.entries(aliases).slice(-50)) });
+      }
+      return res;
     } catch (err) {
       debuglog.log('message', `error: ${err.message}`);
       return { ok: false, code: 'failed', error: err.message };

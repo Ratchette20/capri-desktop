@@ -246,6 +246,7 @@ export class Chat {
     this.voice = voice;
     this.host = host;
     this.brain = brain;
+    this.pendingSend = null; // she asked what to write to someone: { name, until }
     this.lastWatch = null; // what she put on last (watch.js), kept across restarts
     host.getConfig?.().then((cfg) => { this.lastWatch = this.lastWatch || cfg?.lastWatch || null; }).catch(() => {});
     this.history = []; // your chats with her, [{ role, content }], kept by main.js across restarts
@@ -654,6 +655,14 @@ export class Chat {
     const count = text.trim().split(/\s+/).length;
     const dm = parseSend(text); // "send a message on Discord to Bill saying…": behind a button
     if (dm) return { kind: 'send', ...dm };
+    // she asked what to write ("envoie un message à Bill"): what you answer is the message
+    const pending = this.pendingSend;
+    if (pending) {
+      this.pendingSend = null;
+      if (Date.now() < pending.until && count <= 60 && !/^(?:non|no|annule|annuler|laisse|laisse tomber|rien|cancel|stop|nevermind|nada|не надо|нет)\b/i.test(text.trim())) {
+        return { kind: 'send', app: 'discord', name: pending.name, text: text.trim().replace(/^[«“"'‘]+|[»”"'’]+$/g, '').trim() };
+      }
+    }
     if (this.reminders) {
       const remind = parseReminder(text);
       if (remind) return { kind: 'remind', ...remind };
@@ -1164,6 +1173,11 @@ export class Chat {
   offerSend(dm, answer) {
     const { t } = this;
     if (!this.open || this.turn || !dm) return;
+    if (!dm.text) { // no message yet: what you say next is the message
+      this.pendingSend = { name: dm.name, until: Date.now() + 120000 };
+      this.panel.stream(`${answer}\n${fmt(t.dm.askText, { name: dm.name })}`, { done: true });
+      return;
+    }
     this.panel.stream(`${answer}\n${fmt(t.dm.to, { name: dm.name, text: dm.text })}`, { done: true });
     this.panel.setActions(
       [{ id: 'send', label: fmt(t.dm.send, { name: dm.name }), primary: true }, { id: 'no', label: t.no }],
