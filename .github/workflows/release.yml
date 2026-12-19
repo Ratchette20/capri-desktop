@@ -34,6 +34,12 @@ jobs:
         run: |
           MINOR=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
           npm version "$MINOR.${{ github.run_number }}" --no-git-tag-version
+      - name: Tag
+        shell: bash
+        run: |
+          # GitHub refuses to publish a release whose tag does not exist yet
+          git tag "v$(node -p "require('./package.json').version")"
+          git push origin "v$(node -p "require('./package.json').version")"
       - name: Build and publish
         run: npx electron-builder --win --publish always
         env:
