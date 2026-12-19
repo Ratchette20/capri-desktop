@@ -28,3 +28,23 @@ export function parseSendTag(value) {
   const text = rest.join('|').trim();
   return app && name && text ? { app: app.toLowerCase(), name, text } : null;
 }
+
+// Your answer to "is it Bill6?" (said or typed): 'yes', 'no', or a place in the list ("le deuxième", "2"), else null
+const YES = /^(?:oui|ouais|ouai|yep|yes|yeah|yup|ok|okay|d['’]accord|vas-y|go|c['’]est (?:lui|elle|ça|bon)|exact|affirmatif|envoie|sí|si|claro|dale|sim|pode|да|давай|конечно)\b/i;
+const NO = /^(?:non|nan|nope|no|pas lui|pas elle|annule|annuler|stop|laisse|laisse tomber|cancel|nada|não|nao|нет|не надо)\b/i;
+const ORDINAL = [[/\b(?:premier|première|first|primero|primeiro|1er|un|one|1)\b/i, 0], [/\b(?:deuxième|second|seconde|second|segundo|deux|two|2)\b/i, 1], [/\b(?:troisième|third|tercero|terceiro|trois|three|3)\b/i, 2]];
+export function parseYesNo(text, names = []) {
+  const s = String(text || '').trim().replace(/^[\s,.!?-]+/, '');
+  if (!s) return null;
+  const said = s.toLowerCase();
+  // the name said (the longest wins: "Bill6" is not "Bill")
+  let byName = -1;
+  names.forEach((n, i) => { if (n && said.includes(String(n).toLowerCase()) && (byName < 0 || String(n).length > String(names[byName]).length)) byName = i; });
+  if (byName >= 0) return { index: byName };
+  if (NO.test(s)) return 'no';
+  if (names.length > 1) {
+    const place = ORDINAL.find(([re]) => re.test(s));
+    if (place && place[1] < names.length) return { index: place[1] };
+  }
+  return YES.test(s) ? 'yes' : null;
+}

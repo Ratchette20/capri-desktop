@@ -9,7 +9,7 @@ import { pick, fmt } from './util.js';
 import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
 import { Mic } from './mic.js';
-import { parseSend, parseSendTag } from './dm.js';
+import { parseSend, parseSendTag, parseYesNo } from './dm.js';
 import { parseWatch, parseStep } from './watch.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
@@ -246,6 +246,7 @@ export class Chat {
     this.voice = voice;
     this.host = host;
     this.brain = brain;
+    this.capture = null; // set while she waits for a spoken answer: gets the words instead of the chat
     this.pendingSend = null; // she asked what to write to someone: { name, until }
     this.lastWatch = null; // what she put on last (watch.js), kept across restarts
     host.getConfig?.().then((cfg) => { this.lastWatch = this.lastWatch || cfg?.lastWatch || null; }).catch(() => {});
@@ -271,6 +272,7 @@ export class Chat {
     this.hearing = false;      // what you said is being turned into text
     host.onChatDelta(({ id, text }) => this.onDelta(id, text));
     host.onAgentStatus((status) => this.onPc(status));
+    host.onMsgChoose?.((q) => this.onChoose(q));
   }
 
   get t() {
@@ -593,6 +595,11 @@ export class Chat {
       return undefined;
     }
     panel.setHint(null);
+    if (this.capture) { // she asked you something (yes or no?): this is the answer, not a new message
+      const take = this.capture;
+      this.capture = null;
+      return take(res.text);
+    }
     panel.chatInput.value = '';
     if (cfg.micAuto === false) {
       panel.chatInput.value = res.text;
@@ -1179,10 +1186,42 @@ export class Chat {
       return;
     }
     this.panel.stream(`${answer}\n${fmt(t.dm.to, { name: dm.name, text: dm.text })}`, { done: true });
-    this.panel.setActions(
-      [{ id: 'send', label: fmt(t.dm.send, { name: dm.name }), primary: true }, { id: 'no', label: t.no }],
-      (id) => (id === 'send' ? this.sendDm(dm) : this.panel.setActions([])),
+    this.sendDm(dm); // she looks the person up; nothing is typed to anyone until you confirm the pseudo she found
+  }
+
+  // The pseudo she found, to confirm: click, or say yes / no (her ears open by themselves)
+  async onChoose({ id, asked, message, names }) {
+    const { t, panel, host } = this;
+    if (!this.open || !names?.length) return host.msgAnswer(id, -2);
+    const answer = (index) => {
+      this.capture = null;
+      this.mic.cancel();
+      panel.setActions([]);
+      host.msgAnswer(id, index);
+    };
+    const one = names.length === 1;
+    panel.stream(one ? fmt(t.dm.confirmOne, { name: names[0], text: message }) : fmt(t.dm.confirmMany, { asked, text: message }), { done: true });
+    panel.setFace('aside');
+    panel.setActions(
+      [...names.map((name, i) => ({ id: String(i), label: one ? t.dm.yesBtn : name, primary: i === 0 })), { id: 'no', label: t.no }],
+      (btn) => answer(btn === 'no' ? -1 : Number(btn)),
     );
+    // by voice: "oui", "non", "le deuxième" (only when she can hear; the buttons work anyway)
+    const [cfg, info] = await Promise.all([host.getConfig(), host.sttInfo()]);
+    if (!(info.local || info.online) || cfg.micAuto === false) return;
+    const listen = async () => {
+      this.capture = (text) => {
+        const said = parseYesNo(text, names);
+        if (said === 'yes') return answer(0);
+        if (said === 'no') return answer(-1);
+        if (said?.index !== undefined) return answer(said.index);
+        panel.setHint(t.dm.again);
+        return listen(); // not understood: once more
+      };
+      await this.toggleMic();
+    };
+    this.tries = 0;
+    await listen();
   }
 
   async sendDm(dm) {

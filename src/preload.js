@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld('host', {
   sendMessage: (req) => ipcRenderer.invoke('msg:send', req),
   agentStop: () => ipcRenderer.send('agent:stop'),
   onAgentStatus: on('agent:status'),
+  onMsgChoose: on('msg:choose'),
+  msgAnswer: (id, index) => ipcRenderer.send('msg:answer', id, index),
   sttFolder: () => ipcRenderer.send('stt:folder'),
   focusOverlay: (on) => ipcRenderer.send('overlay:focus', Boolean(on)),
 });

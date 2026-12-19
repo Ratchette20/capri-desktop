@@ -42,9 +42,9 @@ test('refused texts and names', () => {
 
 test('sends when the window names the person', async () => {
   const input = fakeInput({ titles: ['Discord', '@Bill - Discord'] });
-  const res = await send(dm, deps(input));
+  const res = await send(dm, { ...deps(input), choose: async () => 0 });
   assert.equal(res.ok, true);
-  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['@Bill', 'vien valorant']);
+  assert.deepEqual(input.calls.filter((c) => c[0] === 'type').map((c) => c[1]), ['@Bill', '@Bill', 'vien valorant']); // searched, confirmed, found again, written
 });
 
 test('wrong conversation: Escape, and the message is never typed', async () => {
@@ -123,4 +123,27 @@ test('sameName: yes, close, no', () => {
   assert.equal(sameName('Bill', '#general | Mon serveur - Discord'), 'no');
   assert.equal(sameName('Bill', '@Paul - Discord'), 'no');
   assert.equal(sameName('Bill', 'Discord'), 'no');
+});
+
+test('an exact name is confirmed too: nothing is typed to anyone before you say yes', async () => {
+  const input = fakeInput({ titles: ['Discord', '@Bill - Discord', 'Discord', '@Bill - Discord'] });
+  let asked;
+  const res = await send(dm, { ...deps(input), choose: async (found, who, message) => { asked = { n: found.length, who, message, typedBefore: input.calls.some((c) => c[0] === 'type' && c[1] === 'vien valorant') }; return 0; } });
+  assert.equal(res.ok, true);
+  assert.deepEqual([asked.n, asked.who, asked.message, asked.typedBefore], [1, 'Bill', 'vien valorant', false]);
+  const refused = fakeInput({ titles: ['Discord', '@Bill - Discord'] });
+  const no = await send(dm, { ...deps(refused), choose: async () => -1 });
+  assert.equal(no.code, 'wrong');
+  assert.equal(refused.calls.some((c) => c[0] === 'type' && c[1] === 'vien valorant'), false);
+});
+
+test('parseYesNo: said or typed', async () => {
+  const { parseYesNo } = await import('../src/renderer/js/dm.js');
+  assert.equal(parseYesNo('Oui !'), 'yes');
+  assert.equal(parseYesNo('oui c’est lui'), 'yes');
+  assert.equal(parseYesNo('Non.'), 'no');
+  assert.equal(parseYesNo('yes'), 'yes');
+  assert.equal(parseYesNo('bof'), null);
+  assert.deepEqual(parseYesNo('le deuxième', ['Bill', 'Bill6']), { index: 1 });
+  assert.deepEqual(parseYesNo('Bill6', ['Bill', 'Bill6']), { index: 1 });
 });
