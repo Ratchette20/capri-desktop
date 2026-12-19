@@ -1,0 +1,41 @@
+# Each push to main builds the Windows installer and publishes it as a GitHub release: the installed
+# Capri finds it by itself (src/main/updater.js). The version is 0.6.<run number>, always above the last.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node --test tests/*.test.js
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Version
+        shell: bash
+        run: |
+          MINOR=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          npm version "$MINOR.${{ github.run_number }}" --no-git-tag-version
+      - name: Build and publish
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
