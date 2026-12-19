@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('host', {
   music: (query) => ipcRenderer.invoke('apps:music', query),
   youtube: (query) => ipcRenderer.invoke('apps:youtube', query),
   watch: (req) => ipcRenderer.invoke('apps:watch', req),
+  searchSite: (key, query) => ipcRenderer.invoke('apps:searchSite', key, query),
   roblox: (query) => ipcRenderer.invoke('apps:roblox', query),
   searchFiles: (query) => ipcRenderer.invoke('files:search', query),
   openFile: (file, reveal) => ipcRenderer.invoke('files:open', { file, reveal }),
@@ -80,6 +81,8 @@ contextBridge.exposeInMainWorld('host', {
   sendMessage: (req) => ipcRenderer.invoke('msg:send', req),
   agentStop: () => ipcRenderer.send('agent:stop'),
   onAgentStatus: on('agent:status'),
+  onMsgChoose: on('msg:choose'),
+  msgAnswer: (id, index) => ipcRenderer.send('msg:answer', id, index),
   sttFolder: () => ipcRenderer.send('stt:folder'),
   focusOverlay: (on) => ipcRenderer.send('overlay:focus', Boolean(on)),
 });

@@ -113,39 +113,49 @@ async function send({ app, name, text }, { input, launchApp, choose, log = () =>
     return { ok: true, confirmed, seen };
   };
 
-  // is it them? the window's title names the conversation
+  // who is it? the window's title names the conversation. Whatever it is, YOU confirm the pseudo she
+  // found (a click or "oui") before she types the message: she sees it, you decide.
   let title = await open(true, 0);
-  let match = recipe.title.test(title) ? sameName(who, title) : 'no';
+  const match = recipe.title.test(title) ? sameName(who, title) : 'no';
   log(`opened "${title}" for "${who}": ${match}`);
-  if (match === 'yes') return deliver(false, conversation(title));
-
-  // not exactly who you named: what the app's search offers, for you to pick (a friend, a nickname, a
-  // channel); nothing is typed to anyone until you have picked
   const found = [];
   const seen = new Set();
-  for (const people of [true, false]) {
-    for (let nth = 0; nth < 3 && found.length < 3; nth++) {
-      title = (people && nth === 0) ? title : await open(people, nth);
-      const name = conversation(title);
-      if (!recipe.title.test(title) || !name || seen.has(name)) continue;
-      seen.add(name);
-      found.push({ title, conversation: name, people, nth });
+  const add = (t, people, nth) => {
+    const name = conversation(t);
+    if (!recipe.title.test(t) || !name || seen.has(name)) return;
+    seen.add(name);
+    found.push({ title: t, conversation: name, people, nth });
+  };
+  if (match === 'yes') add(title, true, 0);
+  else {
+    // not exactly who you named: what the app's search offers (people, then channels)
+    for (const people of [true, false]) {
+      for (let nth = 0; nth < 3 && found.length < 3; nth++) add((people && nth === 0) ? title : await open(people, nth), people, nth);
+      if (found.length) break;
     }
-    if (found.length) break;
   }
   log(`candidates: ${found.map((f) => f.title).join(' | ') || 'none'}`);
-  const pick = found.length && choose ? await choose(found, who) : -1;
+  const pick = found.length && choose ? await choose(found, who, message, match === 'yes') : -1;
   if (pick < 0 || !found[pick]) {
+    await front();       // she was clicked meanwhile: Escape must reach Discord
     await input.keys([27]);
     return fail('wrong', found[0]?.title || title);
   }
+
+  // back to Discord (you clicked her, not it), to the conversation you picked, and the message
   const chosen = found[pick];
-  title = await open(chosen.people, chosen.nth); // back to the one you picked
+  if (!(await front())) return fail('focus', await input.title());
+  title = await open(chosen.people, chosen.nth);
   if (conversation(title) !== chosen.conversation) {
     await input.keys([27]);
     return fail('wrong', title);
   }
-  return deliver(true, chosen.conversation);
+  await input.type(message);
+  await sleep(200);
+  await input.keys([13]);
+  await sleep(300);
+  log('sent');
+  return { ok: true, confirmed: match !== 'yes', seen: chosen.conversation };
 }
 
 module.exports = { send, problem, sameName, conversation, RECIPES };

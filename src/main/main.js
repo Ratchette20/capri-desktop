@@ -14,6 +14,7 @@ const config = require('./config');
 const { TRAY, LANGS } = require('./labels');
 const debuglog = require('./debuglog');
 const updates = require('./updater');
+const sites = require('./sites');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
@@ -54,6 +55,7 @@ let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
 let updater = null;
+const choices = new Map(); // a question to you in her chat, waiting for the answer: id -> resolve
 let pcRun = null;    // the thing she is doing on the PC for you: { abort, task } (agent.js)
 let messageBusy = false; // a message is being sent for you (messaging.js)
 let pcInput = null;  // her hands (pcinput.js), started with the first thing
@@ -115,6 +117,18 @@ async function captureScreen() {
   let image = source.thumbnail;
   if (rect.width > 1280) image = image.resize({ width: 1280, quality: 'good' });
   return { b64: image.toJPEG(70).toString('base64'), physW: rect.width, physH: rect.height, originX: rect.x, originY: rect.y };
+}
+
+// A question to you in her chat (a click or your voice answers it): the index you picked, -1 for no,
+// -2 when her chat can't ask right now (hidden, closed): the caller asks another way.
+function askChat(payload) {
+  if (!overlay || overlay.isDestroyed()) return Promise.resolve(-2);
+  return new Promise((resolve) => {
+    const id = randomUUID();
+    const timer = setTimeout(() => { choices.delete(id); resolve(-1); }, 90000);
+    choices.set(id, (index) => { clearTimeout(timer); choices.delete(id); resolve(index); });
+    overlay.webContents.send('msg:choose', { id, ...payload });
+  });
 }
 
 function sendPc(payload) {
@@ -1028,9 +1042,11 @@ function registerIpc() {
           const item = await launch.find(wanted).catch(() => null);
           if (item) await launch.launch(item).catch(() => {});
         },
-        // not exactly who you named: Discord's own suggestions, and you pick (or cancel)
-        choose: async (found, asked) => {
-          const shown = (f) => (f.title.replace(/\s*[-|–]\s*Discord\s*$/i, '').trim() || f.conversation).slice(0, 60);
+        // the pseudo she found, to confirm by a click or by voice in her chat; her own dialog if the chat isn't there
+        choose: async (found, asked, message) => {
+          const shown = (f) => (f.title.replace(/\s*[-|–]\s*Discord\s*$/i, '').replace(/^[@#]\s*/, '').trim() || f.conversation).slice(0, 60);
+          const asked_ = await askChat({ asked, message, names: found.map(shown) });
+          if (asked_ !== -2) return asked_;
           const { response } = await dialog.showMessageBox({
             type: 'question', title: 'Capri', message: t.dmCloseTitle.replace('{name}', asked),
             detail: t.dmPickBody.replace('{name}', asked), buttons: [...found.map(shown), t.pcCancel], defaultId: found.length, cancelId: found.length, noLink: true,
@@ -1116,6 +1132,8 @@ function registerIpc() {
     return item && { ...item, risky: launch.risky(item) }; // a program or a script: behind a button
   });
   ipcMain.handle('apps:youtube', (_e, query) => launch.youtube(query).catch(() => null));
+  ipcMain.on('msg:answer', (_e, id, index) => choices.get(String(id))?.(Number.isInteger(index) ? index : -1));
+  ipcMain.handle('apps:searchSite', (_e, key, query) => sites.open(String(key), query, resolveLang(config.load().lang)).catch(() => false));
   ipcMain.handle('apps:watch', (_e, req) => launch.watch(req).catch(() => null));
   ipcMain.handle('apps:roblox', (_e, query) => launch.roblox(query).catch(() => null));
   // your files (files.js): a search, opening what it found, a screenshot, a search on the web
