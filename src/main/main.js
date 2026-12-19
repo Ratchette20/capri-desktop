@@ -131,6 +131,30 @@ function askChat(payload) {
   });
 }
 
+// A new version finished downloading by itself: say so, and offer to restart into it (else it installs when she quits)
+async function offerRestart() {
+  const t = TRAY[resolveLang(config.load().lang)];
+  const v = updater?.state.ready;
+  if (!v) return;
+  const { response } = await dialog.showMessageBox({ type: 'info', title: 'Capri', message: t.updReadyAsk.replace('{v}', v), buttons: [t.updNow, t.updLater], defaultId: 0, cancelId: 1, noLink: true });
+  if (response === 0) updater.install();
+}
+
+// "Check for updates", clicked: what was found, said in a box (a quiet check says nothing)
+async function checkUpdates(t) {
+  const r = updater ? await updater.check() : { status: 'dev', current: app.getVersion() };
+  const text = {
+    dev: t.updDev,
+    none: t.updNone.replace('{v}', r.current),
+    ready: t.updReadyBox.replace('{v}', r.version),
+    downloading: t.updFound.replace('{v}', r.version),
+    error: t.updErr.replace('{e}', r.error || ''),
+  }[r.status];
+  debuglog.log('update', `manual check: ${r.status} ${r.version || ''} ${r.error || ''}`);
+  rebuildTray();
+  await dialog.showMessageBox({ type: r.status === 'error' ? 'warning' : 'info', title: 'Capri', message: text, buttons: ['OK'], noLink: true });
+}
+
 function sendPc(payload) {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('agent:status', payload);
 }
@@ -502,8 +526,9 @@ function rebuildTray() {
     },
     {
       label: updater?.state.ready ? t.updReady.replace('{v}', updater.state.ready) : t.updCheck,
-      click: () => (updater?.state.ready ? updater.install() : updater?.check().then(rebuildTray)),
+      click: () => (updater?.state.ready ? updater.install() : checkUpdates(t)),
     },
+    { label: t.updVersion.replace('{v}', app.getVersion()), enabled: false },
     { label: t.updAuto, type: 'checkbox', checked: cfg.autoUpdate !== false, click: (item) => updateConfig({ autoUpdate: item.checked }) },
     { label: t.logOpen, click: () => debuglog.path() && shell.showItemInFolder(debuglog.path()) },
     {
@@ -1339,7 +1364,7 @@ function main() {
     registerIpc();
     createOverlay();
     createTray();
-    updater = updates.start({ enabled: () => config.load().autoUpdate !== false, onChange: rebuildTray });
+    updater = updates.start({ enabled: () => config.load().autoUpdate !== false, onChange: () => { rebuildTray(); offerRestart(); } });
     windowWatch = startWindowWatch({
       overlay,
       onUpdate: (data) => {

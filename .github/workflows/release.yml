@@ -40,6 +40,11 @@ jobs:
           # GitHub refuses to publish a release whose tag does not exist yet
           git tag "v$(node -p "require('./package.json').version")"
           git push origin "v$(node -p "require('./package.json').version")"
+      - name: Create the release
+        shell: bash
+        run: gh release create "v$(node -p "require('./package.json').version")" --title "Capri $(node -p "require('./package.json').version")" --notes "Automatic build of main." --latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and publish
         run: npx electron-builder --win --publish always
         env:
