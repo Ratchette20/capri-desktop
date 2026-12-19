@@ -14,6 +14,7 @@ const config = require('./config');
 const { TRAY, LANGS } = require('./labels');
 const debuglog = require('./debuglog');
 const updates = require('./updater');
+const sites = require('./sites');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
@@ -1132,6 +1133,7 @@ function registerIpc() {
   });
   ipcMain.handle('apps:youtube', (_e, query) => launch.youtube(query).catch(() => null));
   ipcMain.on('msg:answer', (_e, id, index) => choices.get(String(id))?.(Number.isInteger(index) ? index : -1));
+  ipcMain.handle('apps:searchSite', (_e, key, query) => sites.open(String(key), query, resolveLang(config.load().lang)).catch(() => false));
   ipcMain.handle('apps:watch', (_e, req) => launch.watch(req).catch(() => null));
   ipcMain.handle('apps:roblox', (_e, query) => launch.roblox(query).catch(() => null));
   // your files (files.js): a search, opening what it found, a screenshot, a search on the web

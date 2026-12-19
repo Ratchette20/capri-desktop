@@ -11,6 +11,7 @@ import { parseReminder, parseWhen, clock } from './reminders.js';
 import { Mic } from './mic.js';
 import { parseSend, parseSendTag, parseYesNo } from './dm.js';
 import { parseWatch, parseStep } from './watch.js';
+import { parseSiteSearch, siteIn } from './sites.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -247,6 +248,9 @@ export class Chat {
     this.host = host;
     this.brain = brain;
     this.capture = null; // set while she waits for a spoken answer: gets the words instead of the chat
+    this.pendingSite = null; // she asked what to look for on a site: { key, name, until }
+    this.recentQuery = null; // what you last wanted looked up, { query, until }
+    this.lastSite = null; // the site you talked about last, for "search for … " with no site said
     this.pendingSend = null; // she asked what to write to someone: { name, until }
     this.lastWatch = null; // what she put on last (watch.js), kept across restarts
     host.getConfig?.().then((cfg) => { this.lastWatch = this.lastWatch || cfg?.lastWatch || null; }).catch(() => {});
@@ -688,6 +692,22 @@ export class Chat {
     if (SHOT_ASK.test(text)) return { kind: 'shot' };
     const roblox = robloxGame(text);
     if (roblox) return { kind: 'roblox', game: roblox };
+    // "look up Bob Lennon on YouTube", "find me a headset on Amazon": the site's own search (not a search of this PC's files)
+    const named = siteIn(text);
+    if (named) this.lastSite = { key: named[0], until: Date.now() + 10 * 60 * 1000 };
+    const pendingSite = this.pendingSite;
+    if (pendingSite) {
+      this.pendingSite = null;
+      if (Date.now() < pendingSite.until && count <= 20 && !/^(?:non|no|annule|laisse|rien|cancel|nevermind|nada|нет)\b/i.test(text.trim())) return { kind: 'sitesearch', key: pendingSite.key, name: pendingSite.name, query: text.trim().replace(/[\s.!?]+$/, '') };
+    }
+    const sitesearch = parseSiteSearch(text, this.lastSite);
+    if (sitesearch) {
+      // "yes, go look on YouTube" after she asked: what you wanted found a moment ago
+      const before = this.recentQuery;
+      if (!sitesearch.query && before && Date.now() < before.until) sitesearch.query = before.query;
+      if (sitesearch.query) this.recentQuery = { query: sitesearch.query, until: Date.now() + 5 * 60 * 1000 };
+      return { kind: 'sitesearch', ...sitesearch };
+    }
     if (SEARCH_VERB.test(text) && WEB_WORD.test(text) && searched(text)) return { kind: 'web', query: searched(text) };
     const exts = fileTypes(text);
     if (SEARCH_VERB.test(text) && (FILE_WORD.test(text) || exts.length)) {
@@ -915,6 +935,7 @@ export class Chat {
     }
     if (asked.kind === 'youtube') return this.youtube(asked.song);
     if (asked.kind === 'watch') return this.watch(asked);
+    if (asked.kind === 'sitesearch') return this.siteSearch(asked);
     if (asked.kind === 'step') return this.step(asked.step);
     if (asked.kind === 'roblox') {
       this.zap();
@@ -983,6 +1004,18 @@ export class Chat {
   // how she calls it: a folder like Downloads in her words, anything else by its name
   nameOf(item) {
     return item.kind === 'known' ? this.t.folders[item.id] || item.name : item.name;
+  }
+
+  // "Search X on Amazon / YouTube / …": the site's own search page, in your usual browser (YouTube: the best match plays)
+  async siteSearch({ key, name, query }) {
+    this.zap();
+    if (!query) { // nothing to look for yet: what you say next is it
+      this.pendingSite = { key, name, until: Date.now() + 120000 };
+      return { line: fmt(this.t.siteAsk, { site: name }), face: 'smile' };
+    }
+    if (key === 'youtube') return this.watch({ latest: false, channel: '', series: '', episode: 0, query });
+    const ok = await this.host.searchSite(key, query);
+    return ok ? { line: fmt(this.t.siteSearch, { query, site: name }), face: 'laugh' } : null;
   }
 
   // What she just put on, to find "the next episode" of it
@@ -1079,7 +1112,15 @@ export class Chat {
       const played = await this.watch({ latest: false, channel: '', series: '', episode: 0, query: value });
       return played ? this.addLine(answer, played.line, played.face) : undefined;
     }
-    if (kind === 'search' && value && wanted('search', text)) return (await this.host.webSearch(value)) ? this.addLine(answer, fmt(t.web, { query: value }), 'smug') : undefined;
+    if (kind === 'search' && value && wanted('search', text)) {
+      const [first, ...rest] = value.split('|').map((p) => p.trim());
+      const site = rest.length ? siteIn(first) : null; // [[search: amazon | gaming headset]]
+      if (site && rest.join(' ')) {
+        const done = await this.siteSearch({ key: site[0], name: site[2], query: rest.join(' ') });
+        return done ? this.addLine(answer, done.line, done.face) : undefined;
+      }
+      return (await this.host.webSearch(value)) ? this.addLine(answer, fmt(t.web, { query: value }), 'smug') : undefined;
+    }
     if (!value || !wanted(kind, text)) return undefined;
     if (kind === 'media') return MEDIA_ACTIONS.has(value.toLowerCase()) ? this.media(value.toLowerCase(), answer) : undefined;
     // a song she picked: on YouTube, the right video (on Spotify if that's what you said)
@@ -1326,7 +1367,7 @@ export class Chat {
   // What she can do on the PC when you ask (Windows), and nothing else.
   powers() {
     const lines = [
-      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[video: WHAT]] (to watch something on YouTube: a YouTuber, a series, an episode or a title, like \'Bob Lennon la cité des sables\'; if they only name a YouTuber or a show, that is what they want to watch), [[search: QUERY]] (a web search in their browser), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
+      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[video: WHAT]] (to watch something on YouTube: a YouTuber, a series, an episode or a title, like \'Bob Lennon la cité des sables\'; if they only name a YouTuber or a show, that is what they want to watch), [[search: SITE | QUERY]] (a search on a site in their browser, SITE being youtube, amazon, google, wikipedia, twitch, steam, spotify…; with no site, [[search: QUERY]] is a web search), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
     ];
     lines.push('When the user asks you to send a message to someone on Discord: say in a few words that you will, and end your answer with [[send: discord | NAME | MESSAGE]], NAME being who to write to and MESSAGE the exact words to send, in their words. They get a button showing it, so never say it is already sent.');
     if (this.apps.length) {
