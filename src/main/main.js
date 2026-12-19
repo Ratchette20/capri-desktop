@@ -131,6 +131,15 @@ function askChat(payload) {
   });
 }
 
+// A new version finished downloading by itself: say so, and offer to restart into it (else it installs when she quits)
+async function offerRestart() {
+  const t = TRAY[resolveLang(config.load().lang)];
+  const v = updater?.state.ready;
+  if (!v) return;
+  const { response } = await dialog.showMessageBox({ type: 'info', title: 'Capri', message: t.updReadyAsk.replace('{v}', v), buttons: [t.updNow, t.updLater], defaultId: 0, cancelId: 1, noLink: true });
+  if (response === 0) updater.install();
+}
+
 // "Check for updates", clicked: what was found, said in a box (a quiet check says nothing)
 async function checkUpdates(t) {
   const r = updater ? await updater.check() : { status: 'dev', current: app.getVersion() };
@@ -1355,7 +1364,7 @@ function main() {
     registerIpc();
     createOverlay();
     createTray();
-    updater = updates.start({ enabled: () => config.load().autoUpdate !== false, onChange: rebuildTray });
+    updater = updates.start({ enabled: () => config.load().autoUpdate !== false, onChange: () => { rebuildTray(); offerRestart(); } });
     windowWatch = startWindowWatch({
       overlay,
       onUpdate: (data) => {
