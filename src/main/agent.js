@@ -19,7 +19,7 @@ const BAD_REPLIES = 3;
 const BUSY_RETRIES = 3;
 const SAME_ACTION = 6;
 
-const system = (task, maxSteps) => `You operate a Windows PC for its owner, through screenshots, the mouse and the keyboard.
+const system = (task, maxSteps, browserName = 'the one set in Windows') => `You operate a Windows PC for its owner, through screenshots, the mouse and the keyboard.
 The owner's task: ${JSON.stringify(task)}
 
 Each turn you get the current screenshot. Answer with ONE JSON object and nothing else:
@@ -32,6 +32,7 @@ Actions:
 - {"type":"scroll","x":..,"y":..,"amount":-3} (negative scrolls down, positive up)
 - {"type":"type","text":"..."}  types text into what has focus
 - {"type":"key","keys":"w"} or "ctrl+s", "space", "enter", "up"; add "hold_ms":500 to hold a key (movement in games)
+- {"type":"open_url","url":"https://..."}  opens a web page in the owner's own default browser (${browserName}). To go to a website, use this, never another browser
 - {"type":"wait","ms":1000}
 - {"type":"done","summary":"..."} when the task is complete
 - {"type":"fail","reason":"..."} when you cannot do it
@@ -64,6 +65,16 @@ function parseReply(text) {
   return { observation: String(data.observation || '').slice(0, 400), plan: String(data.plan || '').slice(0, 300), moneyRisk: data.money_risk === true || data.money_risk === 'true', action };
 }
 
+// http(s) with a real host name, or null
+function webAddress(text) {
+  try {
+    const url = new URL(String(text || '').trim());
+    return ['http:', 'https:'].includes(url.protocol) && url.hostname.includes('.') && url.href.length <= 500 ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 const coord = (v) => (typeof v === 'number' && v >= 0 && v <= 1000 ? v : null);
 
 function normalize(a) {
@@ -91,6 +102,10 @@ function normalize(a) {
       const hold = Math.max(0, Math.min(3000, Number(a.hold_ms) || 60));
       return typeof a.keys === 'string' && parseKeys(a.keys) ? { type: 'key', keys: a.keys, hold } : null;
     }
+    case 'open_url': {
+      const url = webAddress(a.url);
+      return url ? { type: 'open_url', url } : null;
+    }
     case 'wait':
       return { type: 'wait', ms: Math.max(200, Math.min(5000, Number(a.ms) || 1000)) };
     case 'done': return { type: 'done', summary: String(a.summary || '').slice(0, 300) };
@@ -107,6 +122,7 @@ const describe = (a) => {
     case 'scroll': return `scroll ${a.amount > 0 ? 'up' : 'down'}`;
     case 'type': return `type "${a.text.slice(0, 40)}"`;
     case 'key': return `key ${a.keys}`;
+    case 'open_url': return `open ${a.url.slice(0, 60)}`;
     case 'wait': return 'wait';
     default: return a.type;
   }
@@ -139,7 +155,7 @@ async function run({ task, deps, maxSteps = 80, stepDelayMs = 700, watchMouse = 
       let reply;
       try {
         reply = await ask([
-          { role: 'system', content: system(task, maxSteps) },
+          { role: 'system', content: system(task, maxSteps, deps.browserName) },
           { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${shot.b64}` } }] },
         ], signal);
       } catch (err) {
@@ -203,6 +219,10 @@ async function run({ task, deps, maxSteps = 80, stepDelayMs = 700, watchMouse = 
         case 'scroll':
           last = { x: X(action.x), y: Y(action.y) };
           await input.scroll(last.x, last.y, action.amount);
+          break;
+        case 'open_url':
+          await deps.openUrl?.(action.url);
+          await sleep(2500); // the page needs a moment before the next screenshot
           break;
         case 'type':
           await input.type(action.text);

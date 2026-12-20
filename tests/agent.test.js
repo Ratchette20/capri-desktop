@@ -213,3 +213,17 @@ test('a first "done" is checked: a game still going makes her play on', async ()
   assert.equal(out.summary, 'I won');
   assert.equal(acts(calls).length, 2);
 });
+
+test('open_url goes to the default browser; anything but a web address is refused', async () => {
+  const opened = [];
+  const { calls, deps } = setup([
+    reply({ type: 'open_url', url: 'https://www.youtube.com' }),
+    reply({ type: 'open_url', url: 'file:///C:/secret.txt' }),   // refused as unreadable: ignored, she asks again
+    reply({ type: 'done', summary: 'ok' }), reply({ type: 'done', summary: 'ok' }),
+  ]);
+  deps.openUrl = async (url) => { opened.push(url); };
+  const out = await run({ task: 'open youtube', deps, watchMouse: false });
+  assert.deepEqual(opened, ['https://www.youtube.com/']);
+  assert.equal(out.outcome, 'done');
+  assert.equal(calls.length >= 0, true);
+});
