@@ -1,0 +1,14 @@
+#title { color: var(--paper-3); font-size: 11px; flex: 1; }
+main { padding-top: 12px; }
+#intro, #note { color: var(--paper-3); font-size: 12px; margin: 0 0 12px; }
+#note { margin-top: 12px; }
+.row { padding: 10px; margin-bottom: 8px; background: var(--ink-2); border-left: 3px solid var(--cyan); }
+.row .name { margin-bottom: 8px; }
+.row .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chip { min-width: 120px; padding: 6px 10px; border: 1px solid var(--line); border-bottom: 2px solid var(--yellow); color: var(--yellow); }
+.chip.none { color: var(--paper-3); border-bottom-color: var(--line); }
+.chip.wait { color: var(--cyan); border-bottom-color: var(--cyan); }
+.row .failed { color: #ff8a8a; font-size: 11px; margin-top: 6px; }
+.btn { padding: 6px 10px; border: 1px solid var(--line); }
+.btn:hover { border-color: var(--yellow); color: var(--yellow); }
+#message { min-height: 18px; color: #ff8a8a; font-size: 12px; }

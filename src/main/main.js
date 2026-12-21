@@ -17,6 +17,8 @@ const updates = require('./updater');
 const sites = require('./sites');
 const browser = require('./browser');
 const menuwin = require('./menuwin');
+const binds = require('./binds');
+const { MouseWatch } = require('./mousewatch');
 const feedback = require('./feedback');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
@@ -43,7 +45,6 @@ const SOUND_EXT = /\.(mp3|wav|ogg|m4a)$/i;
 
 const OLLAMA_SITE = 'https://ollama.com';
 // the shortcuts and the delays her Microphone menu offers (the shortcut can be any Electron accelerator in config.json)
-const MIC_KEYS = ['', 'Control+Alt+V', 'Control+Alt+Space', 'Control+Shift+Space', 'F9', 'F10'];
 const IDLE_MINUTES = [0, 1, 2, 5, 10, 30];
 
 protocol.registerSchemesAsPrivileged([
@@ -64,7 +65,8 @@ let pcRun = null;    // the thing she is doing on the PC for you: { abort, task 
 let messageBusy = false; // a message is being sent for you (messaging.js)
 let pcInput = null;  // her hands (pcinput.js), started with the first thing
 let micDevices = []; // the microphones, as her window last listed them: [{ id, label }]
-let micKey = null;   // the shortcut registered for her ears
+let keysWin = null;  // her keys window
+let bindFail = {};   // her keys that could not be bound ({ action: reason })
 let chatModels = null; // the provider's models, as last seen (null: not reached)
 let chatError = null;  // why not, when the provider said
 let chatErrorCode = null; // 'nokey' or 'nourl': what her setup should ask for
@@ -96,18 +98,24 @@ function forgetChats() {
   sendCommand('forget');
 }
 
-// The shortcut that opens her ears, from anywhere (even put away): `micHotkey` in her config.
-function registerMicKey() {
-  if (micKey) globalShortcut.unregister(micKey);
-  micKey = null;
-  const accelerator = config.load().micHotkey;
-  if (!accelerator) return;
-  try {
-    if (globalShortcut.register(accelerator, () => sendCommand('listen'))) micKey = accelerator;
-  } catch {
-    // not a valid shortcut: she just has none
-  }
+// Her keys (binds.js): talk, hide, stop; each a keyboard shortcut or a mouse button, set in her keys window.
+const bindSet = new binds.Binds({
+  shortcut: globalShortcut,
+  mouse: new MouseWatch(),
+  run: { talk: () => sendCommand('listen'), hide: () => toggleVisible(), stop: stopAgent },
+});
+const BIND_KEYS = new Set([...binds.ACTIONS.map((a) => binds.CONFIG_KEY[a]), 'micHotkey']);
+function applyBinds() {
+  bindFail = bindSet.apply(config.load());
+  return bindFail;
 }
+const keyRows = () => {
+  const cfg = config.load();
+  return binds.ACTIONS.map((action) => {
+    const value = binds.valueOf(cfg, action);
+    return { action, value, shown: binds.show(value), changed: value !== binds.DEFAULTS[action], failed: bindFail[action] || null };
+  });
+};
 
 // ---------- her hands and eyes on the PC (full mode, Windows; agent.js) ----------
 
@@ -462,7 +470,7 @@ function updateConfig(patch) {
     fitOverlay(); // the taskbar in her window or not
     windowWatch?.refresh();
   }
-  if ('micHotkey' in patch) registerMicKey();
+  if (Object.keys(patch).some((k) => BIND_KEYS.has(k))) applyBinds();
   const cfg = rendererConfig();
   overlay?.webContents.send('capri:config', cfg);
   rebuildTray();
@@ -513,7 +521,7 @@ function rebuildTray() {
         : [{ label: t.noReminders, enabled: false }],
     },
     { label: t.custom, click: () => sendCommand('customize') },
-    { label: cfg.visible ? t.hide : t.show, accelerator: 'Ctrl+Alt+C', click: () => toggleVisible() },
+    { label: cfg.visible ? t.hide : t.show, accelerator: binds.kind(binds.valueOf(cfg, 'hide')) === 'key' ? binds.valueOf(cfg, 'hide') : undefined, click: () => toggleVisible() },
     { type: 'separator' },
     {
       label: t.size,
@@ -527,7 +535,7 @@ function rebuildTray() {
         { label: t.pcSimple, type: 'radio', checked: cfg.pcMode !== 'full', click: () => updateConfig({ pcMode: 'simple' }) },
         { label: t.pcFull, type: 'radio', checked: cfg.pcMode === 'full', click: () => askFullMode(t) },
         { type: 'separator' },
-        { label: pcRun ? t.pcStop : t.pcIdle, enabled: Boolean(pcRun), click: stopAgent },
+        { label: pcRun ? t.pcStop.replace('Ctrl+Alt+X', binds.show(binds.valueOf(cfg, 'stop')) || '…') : t.pcIdle, enabled: Boolean(pcRun), click: stopAgent },
       ],
     },
     {
@@ -537,6 +545,7 @@ function rebuildTray() {
     { label: t.updVersion.replace('{v}', app.getVersion()), enabled: false },
     { label: t.updAuto, type: 'checkbox', checked: cfg.autoUpdate !== false, click: (item) => updateConfig({ autoUpdate: item.checked }) },
     { label: t.logOpen, click: () => debuglog.path() && shell.showItemInFolder(debuglog.path()) },
+    { label: t.keysOpen, click: openKeysWindow },
     {
       label: t.mic,
       submenu: [
@@ -551,15 +560,6 @@ function rebuildTray() {
           ],
         },
         { type: 'separator' },
-        {
-          label: `${t.micKey}: ${cfg.micHotkey ? cfg.micHotkey.replace('Control', 'Ctrl') : t.micKeyNone}`,
-          submenu: MIC_KEYS.map((accelerator) => ({
-            label: accelerator ? accelerator.replace('Control', 'Ctrl') : t.micKeyNone,
-            type: 'radio',
-            checked: (cfg.micHotkey || '') === accelerator,
-            click: () => updateConfig({ micHotkey: accelerator }),
-          })),
-        },
         { label: t.micWake, type: 'checkbox', checked: Boolean(cfg.micWake), click: (item) => updateConfig({ micWake: item.checked }) },
         { label: t.micWakeOnline, type: 'checkbox', checked: Boolean(cfg.wakeOnline), enabled: Boolean(cfg.micWake), click: (item) => updateConfig({ wakeOnline: item.checked }) },
         {
@@ -926,28 +926,67 @@ async function pickClaudeFolder() {
   updateConfig({ claudeCwd: filePaths[0] });
 }
 
-// Right-click on her: the menu as a window you can search, beside her (the tray icon keeps the plain one)
-function openMenuWindow() {
-  if (menuWin && !menuWin.isDestroyed()) { menuWin.focus(); return; }
+// A window of hers (the menu, her keys): framed by her own theme, moved by its top bar, reduced or closed with
+// its buttons; it keeps where you left it and stays until you close it.
+function openWindow(name, { file, width, height, boundsKey, preload }) {
+  const saved = boundsKey ? config.load()[boundsKey] : null;
   const at = screen.getCursorScreenPoint();
   const area = screen.getDisplayNearestPoint(at).workArea;
-  const width = 400;
-  const height = Math.min(660, area.height - 24);
-  menuWin = new BrowserWindow({
-    width, height,
-    x: Math.max(area.x + 8, Math.min(at.x - width / 2, area.x + area.width - width - 8)),
-    y: Math.max(area.y + 8, Math.min(at.y - height / 2, area.y + area.height - height - 8)),
-    frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
-    backgroundColor: '#0e0e10',
-    webPreferences: { preload: path.join(ROOT, 'src', 'menupreload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  const w = Math.min(saved?.width || width, area.width - 16);
+  const h = Math.min(saved?.height || height, area.height - 16);
+  const fits = saved && screen.getAllDisplays().some((d) => {
+    const b = d.workArea;
+    return saved.x + 60 > b.x && saved.x + 60 < b.x + b.width && saved.y + 20 > b.y && saved.y + 20 < b.y + b.height;
   });
-  menuWin.setMenuBarVisibility(false);
-  menuWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  menuWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  menuWin.loadFile(path.join(ROOT, 'src', 'renderer', 'menu.html'));
-  menuWin.once('ready-to-show', () => menuWin.show());
-  menuWin.on('blur', () => { if (menuWin && !menuWin.isDestroyed() && !menuWin.webContents.isDevToolsOpened()) menuWin.close(); });
+  const win = new BrowserWindow({
+    width: w, height: h,
+    x: fits ? saved.x : Math.max(area.x + 8, Math.min(at.x - w / 2, area.x + area.width - w - 8)),
+    y: fits ? saved.y : Math.max(area.y + 8, Math.min(at.y - h / 2, area.y + area.height - h - 8)),
+    minWidth: 320, minHeight: 300,
+    frame: false, resizable: true, minimizable: true, maximizable: false, show: false,
+    backgroundColor: '#0e0e10', title: name,
+    webPreferences: { preload: path.join(ROOT, 'src', preload), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.setMenuBarVisibility(false);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(ROOT, 'src', 'renderer', file));
+  win.once('ready-to-show', () => win.show());
+  if (boundsKey) {
+    let timer = null;
+    const keep = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => !win.isDestroyed() && !win.isMinimized() && config.save({ [boundsKey]: win.getBounds() }), 400);
+    };
+    win.on('move', keep);
+    win.on('resize', keep);
+  }
+  return win;
+}
+
+// Right-click on her: the menu as a window you can search, move, reduce and close (the tray icon keeps the plain one)
+function openMenuWindow() {
+  if (menuWin && !menuWin.isDestroyed()) {
+    if (menuWin.isMinimized()) menuWin.restore();
+    menuWin.focus();
+    return;
+  }
+  menuWin = openWindow('Capri', { file: 'menu.html', width: 400, height: 660, boundsKey: 'menuBounds', preload: 'menupreload.js' });
   menuWin.on('closed', () => { menuWin = null; });
+}
+
+// Her keys: what talks to her, puts her away, stops her (binds.js)
+function openKeysWindow() {
+  if (keysWin && !keysWin.isDestroyed()) {
+    if (keysWin.isMinimized()) keysWin.restore();
+    keysWin.focus();
+    return;
+  }
+  keysWin = openWindow('Capri', { file: 'keys.html', width: 520, height: 470, boundsKey: 'keysBounds', preload: 'keyspreload.js' });
+  keysWin.on('closed', () => {
+    keysWin = null;
+    bindSet.pause(false, config.load()); // her keys work again
+  });
 }
 
 function createTray() {
@@ -999,6 +1038,38 @@ function registerIpc() {
   });
   ipcMain.handle('menu:invoke', (e, at) => e.sender === menuWin?.webContents && menuwin.invoke(trayMenu, at));
   ipcMain.on('menu:close', (e) => { if (e.sender === menuWin?.webContents) menuWin.close(); });
+  ipcMain.on('menu:minimize', (e) => { if (e.sender === menuWin?.webContents) menuWin.minimize(); });
+  // her keys window
+  const keysUi = () => {
+    const t = TRAY[resolveLang(config.load().lang)];
+    return Object.fromEntries(Object.entries(t).filter(([k]) => /^keys|^win/.test(k)));
+  };
+  const fromKeys = (e) => e.sender === keysWin?.webContents;
+  ipcMain.handle('keys:get', (e) => (fromKeys(e) ? { rows: keyRows(), ui: keysUi(), win: process.platform === 'win32', version: app.getVersion() } : null));
+  ipcMain.on('keys:capture', (e, on) => { if (fromKeys(e)) bindSet.pause(Boolean(on), config.load()); });
+  ipcMain.on('keys:close', (e) => { if (fromKeys(e)) keysWin.close(); });
+  ipcMain.on('keys:minimize', (e) => { if (fromKeys(e)) keysWin.minimize(); });
+  ipcMain.handle('keys:set', (e, req) => {
+    if (!fromKeys(e) || !binds.ACTIONS.includes(req?.action)) return null;
+    const { action } = req;
+    const cfg = config.load();
+    let value = null;
+    if (req.clear) value = '';
+    else if (req.reset) value = binds.DEFAULTS[action];
+    else if (req.mouse) value = { Middle: 'Mouse:Middle', Back: 'Mouse:Back', Forward: 'Mouse:Forward' }[req.mouse] ?? null;
+    else if (req.press) value = binds.fromPress(req.press);
+    const fail = (error) => ({ ok: false, error, rows: keyRows() });
+    if (value === null || (value && !binds.kind(value))) return fail('invalid');
+    if (value in binds.MOUSE && process.platform !== 'win32') return fail('winOnly');
+    if (value && binds.ACTIONS.some((a) => a !== action && binds.valueOf(cfg, a) === value)) return fail('taken');
+    const before = binds.valueOf(cfg, action);
+    updateConfig({ [binds.CONFIG_KEY[action]]: value });
+    if (bindFail[action] === 'busy') { // another program has it: back to what it was
+      updateConfig({ [binds.CONFIG_KEY[action]]: before });
+      return fail('busy');
+    }
+    return { ok: true, rows: keyRows() };
+  });
   // her welcome panel's buttons
   ipcMain.handle('hooks:install', () => runHooks('install', { quiet: true }));
   ipcMain.handle('claude:found', () => fs.existsSync(path.dirname(activeHooks().status().file))); // Claude Code keeps its settings there
@@ -1434,9 +1505,7 @@ function main() {
       onEvent: (evt) => !llm.isChatSession(evt.session_id) && overlay?.webContents.send('claude:event', evt),
       onDebug: DEV ? debugHandler : null,
     });
-    globalShortcut.register('Control+Alt+C', () => toggleVisible());
-    registerMicKey();
-    globalShortcut.register('Control+Alt+X', stopAgent); // stops what she's doing on the PC, wherever you are
+    applyBinds(); // talk / hide / stop: her keys, from anywhere
     llm.restoreClaude(readMemory().claude);
     refreshModels(); // for her menu's model list
     setTimeout(() => launch.launchables().catch(() => {}), 20000); // what she can open, before you ask
@@ -1458,6 +1527,7 @@ function main() {
   app.on('will-quit', () => {
     stopAgent();
     pcInput?.stop();
+    bindSet.stop();
     globalShortcut.unregisterAll();
     windowWatch?.stop();
   });

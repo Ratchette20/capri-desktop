@@ -23,8 +23,7 @@ function leaf(item) {
   if (item.type === 'checkbox' || item.type === 'radio') row.append(el('span', `mark ${item.type}`));
   row.append(el('span', '', item.label));
   row.addEventListener('click', async () => {
-    await window.menu.invoke(item.path);
-    if (item.type === 'normal') window.menu.close(); // an action: she does it and the window goes; a switch stays
+    await window.menu.invoke(item.path); // the window stays: you close it, or put it away, yourself
   });
   return row;
 }
@@ -69,8 +68,9 @@ async function load() {
 
 search.addEventListener('input', draw);
 document.getElementById('close').addEventListener('click', () => window.menu.close());
+document.getElementById('min').addEventListener('click', () => window.menu.minimize());
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') window.menu.close();
+  if (e.key === 'Escape') { if (search.value) { search.value = ''; draw(); } else window.menu.close(); }
   else if (e.key === '/' && document.activeElement !== search) { e.preventDefault(); search.focus(); }
 });
 window.menu.onChanged(load);
