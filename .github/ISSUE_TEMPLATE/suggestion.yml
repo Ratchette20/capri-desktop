@@ -1,0 +1,19 @@
+name: Idée / suggestion
+description: Une fonction à ajouter ou à améliorer
+labels: [suggestion]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version de Capri
+  - type: textarea
+    id: idea
+    attributes:
+      label: Ton idée
+      description: Ce que Capri devrait pouvoir faire.
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Pourquoi
+      description: Dans quelle situation ça t'aiderait.
