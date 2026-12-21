@@ -326,11 +326,20 @@ système. Tu peux en choisir une autre dans son menu.
 
 ### Démarrage rapide (Windows, sans coder)
 
-1. Télécharge **`Capri-Setup-x.y.z.exe`** dans la [dernière release](https://github.com/mochiiwuff/capri-desktop/releases/latest)
+1. Télécharge **`Capri-Setup-x.y.z.exe`** dans la [dernière release](https://github.com/Ratchette20/capri-desktop/releases/latest)
    et lance-le. Il s'installe pour ton utilisateur seulement (pas besoin d'être administrateur), ajoute un raccourci
    sur le bureau et lance Capri. Pas besoin de Node.js ni de rien d'autre.
 2. L'installeur n'est pas signé (un certificat de signature, c'est payant), donc Windows SmartScreen peut afficher
    « Windows a protégé votre ordinateur » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+   **L'antivirus bloque le téléchargement ou l'installeur ?** C'est un faux positif classique des programmes pas
+   encore signés (Capri pilote la souris et le clavier quand tu le demandes, ce qui ressemble à ce que font des
+   virus). Trois solutions :
+   - dans la release, compare le **SHA-256** du fichier avec celui écrit dans la description ;
+   - télécharge plutôt **`Capri-Portable-x.y.z.zip`** : décompresse-le où tu veux et lance `Capri.exe`, sans installeur ;
+   - signale le faux positif à ton antivirus (Microsoft Defender : <https://www.microsoft.com/wdsi/filesubmission>)
+     ou ajoute le dossier de Capri aux exclusions.
+   Relancer l'installeur sur un PC qui a déjà Capri la **répare** (réglages et mémoire conservés), et son menu
+   **Aide et retours › Réparer / réinstaller** ouvre la page de téléchargement.
 3. Capri apparaît et se présente. Clique sur **Me brancher** : ça la connecte à Claude Code.
 4. Ferme complètement Claude Code et rouvre-le (il lit ses hooks au début d'une session). Dès que Claude fait quelque
    chose, elle te dit **« Je vois Claude ! »** : c'est comme ça que tu sais que ça marche.

@@ -61,14 +61,16 @@
       "src/main/mouse.ps1"
     ],
     "win": {
-      "target": "nsis",
-      "icon": "assets/icons/capri.ico"
+      "target": ["nsis", "zip"],
+      "icon": "assets/icons/capri.ico",
+      "artifactName": "Capri-Portable-${version}.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true,
       "createDesktopShortcut": true,
+      "include": "build/installer.nsh",
       "shortcutName": "Capri",
       "artifactName": "Capri-Setup-${version}.${ext}"
     }

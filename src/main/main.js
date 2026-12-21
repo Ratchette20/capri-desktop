@@ -737,6 +737,7 @@ function rebuildTray() {
       submenu: [
         { label: t.reportBug, click: async () => shell.openExternal(feedback.issueUrl('bug', { version: app.getVersion(), browser: (await browser.defaultBrowser())?.name })) },
         { label: t.reportIdea, click: () => shell.openExternal(feedback.issueUrl('idea', { version: app.getVersion() })) },
+        { label: t.repair, click: () => shell.openExternal('https://github.com/Ratchette20/capri-desktop/releases/latest') },
         {
           label: t.copyLog,
           click: () => {
