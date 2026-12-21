@@ -31,6 +31,8 @@ const DEFAULTS = {
   theme: 'nightcity', // her windows: 'nightcity' (the cyberpunk.net HUD) or 'classic' (her first ones, violet)
   motion: 'auto',    // her animations: 'auto' (like Windows' animation effects), 'full' or 'reduced'
   motionAsked: false, // she asked once, Windows' animations being off, whether to move anyway
+  menuBounds: null,  // where she left her menu window
+  keysBounds: null,  // ...and her keys window
   menuStyle: 'window', // right-click on her: 'window' (searchable) or 'native' (the plain pop-up list)
   autoUpdate: true,  // the installed app looks for a new version on GitHub (updater.js)
   pcMode: 'simple',  // what she may do on the PC: 'simple' (open apps, music) or 'full' (also see the screen, click, type, play)
@@ -40,6 +42,9 @@ const DEFAULTS = {
   micId: '',         // the microphone she listens with ('' = the one Windows picks)
   micAuto: true,     // what you say is sent to her as soon as you stop talking (off: it lands in the text box)
   micHotkey: '',     // a global shortcut that opens her ears, even when she's put away (an Electron accelerator, '' = none)
+  keyTalk: null,     // her keys (binds.js): a shortcut like 'Control+Alt+V' or a mouse button 'Mouse:Middle' ('' = none, null = micHotkey)
+  keyHide: 'Control+Alt+C', // put her away in her biochip / bring her back
+  keyStop: 'Control+Alt+X', // stops what she does on the PC
   micWake: false,    // the mic stays open and she acts when she hears "Capri" (kept on this PC, unless wakeOnline)
   wakeOnline: false, // allows that to go through the online service (it then sends everything she hears)
   idleStow: 0,       // minutes without her speaking before she shrinks into her biochip (0 = never)

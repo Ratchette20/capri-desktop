@@ -49,4 +49,17 @@ jobs:
         run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signed when a code-signing certificate is in the repository secrets (an unsigned installer is what
+          # antivirus programs distrust most): WIN_CSC_LINK (base64 .pfx) and WIN_CSC_KEY_PASSWORD
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Checksums in the release notes
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SUMS=$(cd dist && sha256sum Capri-Setup-*.exe Capri-Portable-*.zip)
+          printf 'Automatic build of main.\n\nSHA-256 (to compare with what you downloaded):\n```\n%s\n```\nWindows or an antivirus warns about the installer? See the "Installation" section of the README: it is not signed yet.\n' "$SUMS" > notes.txt
+          gh release edit "v$VERSION" --notes-file notes.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

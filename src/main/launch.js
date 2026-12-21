@@ -223,15 +223,31 @@ async function media(action) {
   ).then(() => true, () => false);
 }
 
-// A Spotify search for it: in the app if it's installed, else on the web.
+// Is the Spotify app on this PC? (its "spotify:" links work, or it is among her apps)
+let spotifyChecked = 0;
+let spotifyThere = false;
+async function spotifyInstalled() {
+  if (!WIN) return true;
+  if (Date.now() - spotifyChecked < 60000) return spotifyThere;
+  let has = false;
+  try {
+    has = /true/i.test(await powershell("Test-Path 'Registry::HKEY_CLASSES_ROOT\\spotify'"));
+  } catch {
+    has = false;
+  }
+  if (!has) has = (await launchables().catch(() => [])).some((i) => /^spotify$/i.test(i.name));
+  spotifyChecked = Date.now();
+  spotifyThere = has;
+  return has;
+}
+
+// A Spotify search for it, in the app. Never on the web unless you said so (that is a site search):
+// false when it isn't there, 'noapp' when Spotify isn't installed.
 async function music(query) {
   const q = String(query || '').trim().slice(0, 200);
   if (!q) return false;
-  try {
-    await shell.openExternal(`spotify:search:${encodeURIComponent(q)}`);
-  } catch {
-    await shell.openExternal(`https://open.spotify.com/search/${encodeURIComponent(q)}`);
-  }
+  if (!(await spotifyInstalled())) return 'noapp';
+  await shell.openExternal(`spotify:search:${encodeURIComponent(q)}`);
   return true;
 }
 

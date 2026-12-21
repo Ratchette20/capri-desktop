@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld('menu', {
   model: () => ipcRenderer.invoke('menu:model'),
   invoke: (path) => ipcRenderer.invoke('menu:invoke', String(path)),
   close: () => ipcRenderer.send('menu:close'),
+  minimize: () => ipcRenderer.send('menu:minimize'),
   onChanged: (cb) => ipcRenderer.on('menu:changed', () => cb()),
 });
