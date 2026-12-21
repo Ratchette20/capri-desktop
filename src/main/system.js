@@ -110,6 +110,74 @@ async function volume({ level = null, mute = null } = {}) {
   return Number.isFinite(now) ? { level: now } : null;
 }
 
+// One app's own volume (its Windows audio session, like the volume mixer): Spotify down, the rest untouched.
+const SESSIONS = `Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume {
+  int SetMasterVolume(float level, ref Guid context); int GetMasterVolume(out float level);
+  int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context); int GetMute(out bool mute);
+}
+[Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISessionControl2 {
+  int a(); int b(); int c(); int d(); int e(); int f(); int g(); int h(); int i(); int j(); int k();
+  int GetProcessId(out uint pid);
+}
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISessionEnumerator { int GetCount(out int n); int GetSession(int i, out ISessionControl2 s); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISessionManager2 { int a(); int b(); int GetSessionEnumerator(out ISessionEnumerator e); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IDevice { int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IEnumerator2 { int f(); int GetDefaultAudioEndpoint(int flow, int role, out IDevice device); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnum { }
+public static class CapriApp {
+  // The levels of every session of these processes, after changing them: delta (points), level (0-100), mute (-1 = leave)
+  public static int Change(int[] pids, int level, int delta, int mute) {
+    IDevice device;
+    Marshal.ThrowExceptionForHR(((IEnumerator2)new DeviceEnum()).GetDefaultAudioEndpoint(0, 1, out device));
+    object o; var id = typeof(ISessionManager2).GUID;
+    Marshal.ThrowExceptionForHR(device.Activate(ref id, 23, IntPtr.Zero, out o));
+    ISessionEnumerator list; Marshal.ThrowExceptionForHR(((ISessionManager2)o).GetSessionEnumerator(out list));
+    int n; list.GetCount(out n); int found = -1; Guid none = Guid.Empty;
+    for (int i = 0; i < n; i++) {
+      ISessionControl2 s; list.GetSession(i, out s);
+      uint pid; s.GetProcessId(out pid);
+      if (Array.IndexOf(pids, (int)pid) < 0) continue;
+      var v = (ISimpleAudioVolume)s; float now; v.GetMasterVolume(out now);
+      float next = level >= 0 ? level / 100f : Math.Min(1f, Math.Max(0f, now + delta / 100f));
+      if (level >= 0 || delta != 0) { v.SetMasterVolume(next, ref none); if (level >= 0 || next > 0) v.SetMute(false, ref none); }
+      if (mute >= 0) v.SetMute(mute == 1, ref none);
+      found = (int)Math.Round(next * 100);
+    }
+    return found;
+  }
+}
+"@
+`;
+
+// { name, level } (0-100), { name, delta } (a few points up or down), { name, mute }: the level it is at now,
+// or null when that app is not making any sound (nothing to turn).
+async function appVolume({ name = '', level = null, delta = 0, mute = null } = {}) {
+  if (!WIN) return null;
+  const wanted = String(name).trim().slice(0, 60);
+  if (!wanted) return null;
+  const app = await apps.find(wanted).catch(() => null);
+  const process = String(app?.process || wanted).replace(/\.exe$/i, '').replace(/[^\w .-]/g, '');
+  if (!process) return null;
+  const ids = (app?.ids || []).filter(Number.isInteger).join(',');
+  const lv = Number.isFinite(level) ? Math.round(Math.min(100, Math.max(0, level))) : -1;
+  const dl = Number.isFinite(delta) ? Math.round(Math.min(100, Math.max(-100, delta))) : 0;
+  const mu = typeof mute === 'boolean' ? (mute ? 1 : 0) : -1;
+  const out = await apps.powershell(
+    `${SESSIONS}$ids = @(${ids || ''}) + @(Get-Process -Name '${process.replace(/'/g, "''")}' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }); `
+    + `[CapriApp]::Change([int[]]$ids, ${lv}, ${dl}, ${mu})`,
+  ).catch(() => null);
+  const now = Number.parseInt(out, 10);
+  return Number.isFinite(now) && now >= 0 ? { level: now, app: app?.name || wanted } : null;
+}
+
 // Windows' own snip: you pick the area, it lands in your clipboard.
 async function snip() {
   if (!WIN) return false;
@@ -226,6 +294,7 @@ function act(req = {}, { display, progress = () => {} } = {}) {
     case 'settings': return settings(String(req.page));
     case 'info': return info(String(req.what));
     case 'volume': return volume({ level: Number.isFinite(req.level) ? req.level : null, mute: typeof req.mute === 'boolean' ? req.mute : null });
+    case 'appvolume': return appVolume({ name: req.name, level: Number.isFinite(req.level) ? req.level : null, delta: Number(req.delta) || 0, mute: typeof req.mute === 'boolean' ? req.mute : null });
     case 'snip': return snip();
     case 'tidy': return tidy(Boolean(req.back));
     case 'arrange': return arrange(String(req.name || '').slice(0, 80), req.side, display);

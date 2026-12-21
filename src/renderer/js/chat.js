@@ -5,6 +5,7 @@
 // or the model asks for it with a tag in its answer. Music right away; an app you named yourself
 // right away; anything only the model asked for, a website, and closing an app behind a button.
 
+import { parseAppVolume } from './appvol.js';
 import { pick, fmt } from './util.js';
 import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
@@ -396,6 +397,7 @@ export class Chat {
     this.onMessage?.();
     // what you asked for plainly happens right away (the music, the volume, an app you named): her
     // line about it comes under her answer (Claude Code, answering her chat, does things its own way)
+    this.lastText = text;
     const asked = this.agent ? null : this.asked(text);
     if (asked?.kind === 'look') return this.sendLook(text, id);
     if (asked?.kind === 'care') return this.sendCare(asked, id);
@@ -748,6 +750,8 @@ export class Chat {
     const care = this.care?.asked(text, count);
     if (care) return care;
     const pc = (what, more = {}) => ({ kind: 'pc', what, ...more });
+    const vol = parseAppVolume(text); // "baisse le son de Spotify": that app only, never the whole PC
+    if (vol) return pc('appvolume', vol);
     const power = POWER_ASK.find(([, re]) => re.test(text))?.[0];
     if (power === 'cancel') return pc('power', { power });
     if (power && (PC_WORD.test(text) || (['lock', 'sleep'].includes(power) && count <= 4))) {
@@ -808,6 +812,13 @@ export class Chat {
         if (asked.info === 'disk') return { line: fmt(t.disk, { free: gb(r.free), total: gb(r.total), drive: r.drive }), face: 'look' };
         if (asked.info === 'ram') return { line: fmt(t.ram, { used: gb(r.used), total: gb(r.total) }), face: 'look' };
         return { line: r.ip ? fmt(t.ip, { ip: r.ip }) : t.noIp, face: 'look' };
+      }
+      case 'appvolume': {
+        this.capri.pulse();
+        const r = await run({ action: 'appvolume', name: asked.app, level: asked.level, delta: asked.delta, mute: asked.mute });
+        if (r) return { line: asked.mute === true ? fmt(t.appMuted, { app: r.app }) : asked.mute === false ? fmt(t.appUnmuted, { app: r.app }) : fmt(t.appVolume, { app: r.app, level: r.level }), face: 'smug' };
+        if (asked.generic && asked.delta && (await this.host.media(asked.delta > 0 ? 'volup' : 'voldown'))) return { line: this.t.media[asked.delta > 0 ? 'volup' : 'voldown'], face: 'smug' }; // no music playing: Windows' own
+        return { line: fmt(t.appSilent, { app: asked.app }), face: 'look' };
       }
       case 'volume': {
         this.capri.pulse();
@@ -933,7 +944,7 @@ export class Chat {
     }
     if (asked.kind === 'music') {
       this.zap();
-      return (await this.host.music(asked.song)) ? { line: fmt(t.music, { song: asked.song }), face: 'laugh' } : null;
+      return this.spotify(asked.song);
     }
     if (asked.kind === 'youtube') return this.youtube(asked.song);
     if (asked.kind === 'watch') return this.watch(asked);
@@ -984,7 +995,7 @@ export class Chat {
       // "joue à Brawlhalla" is a game, "lance spotify" an app; anything else, a song
       const game = await this.host.findLaunch(asked.song);
       const named = game && simple(asked.song).includes(simple(game.name)); // not a fuzzy look-alike ("du Bob Lennon")
-      const then = named && ['steam', 'epic', 'app', 'file'].includes(game.kind) && !game.risky ? await this.openNow(game) : await this.youtube(asked.song);
+      const then = named && ['steam', 'epic', 'app', 'file'].includes(game.kind) && !game.risky ? await this.openNow(game) : await this.spotify(asked.song);
       if (!first?.line) return then;
       return { line: [first.line, then?.line].filter(Boolean).join('\n'), face: then?.face || first.face };
     }
@@ -1021,6 +1032,7 @@ export class Chat {
       return { line: fmt(this.t.siteAsk, { site: name }), face: 'smile' };
     }
     if (key === 'youtube') return this.watch({ latest: false, channel: '', series: '', episode: 0, query });
+    if (key === 'spotify' && !/\b(site|web|internet|navigateur|browser|en ligne|online)\b/i.test(this.lastText || '')) return this.spotify(query);
     const ok = await this.host.searchSite(key, query);
     return ok ? { line: fmt(this.t.siteSearch, { query, site: name }), face: 'laugh' } : null;
   }
@@ -1049,6 +1061,14 @@ export class Chat {
     this.remember_watch(res);
     if (res.title) return { line: fmt(this.t.youtube, { title: res.title }), face: 'laugh' };
     return { line: fmt(req.latest ? this.t.watchNone : this.t.watchNoEp, { song: what, n: req.episode }), face: 'aside' };
+  }
+
+  // A song: in the Spotify app, never on a web page you did not ask for.
+  async spotify(song) {
+    this.zap();
+    const ok = await this.host.music(song);
+    if (ok === 'noapp') return { line: fmt(this.t.noSpotify, { song }), face: 'aside' };
+    return ok ? { line: fmt(this.t.music, { song }), face: 'laugh' } : null;
   }
 
   // The song itself on YouTube (the right video, not a search), in your browser.
@@ -1131,7 +1151,7 @@ export class Chat {
     if (!value || !wanted(kind, text)) return undefined;
     if (kind === 'media') return MEDIA_ACTIONS.has(value.toLowerCase()) ? this.media(value.toLowerCase(), answer) : undefined;
     // a song she picked: on YouTube, the right video (on Spotify if that's what you said)
-    if (kind === 'music') return /spotify/i.test(text) ? this.music(value, answer) : this.playOn(value, answer);
+    if (kind === 'music') return /youtube/i.test(text) ? this.playOn(value, answer) : this.music(value, answer); // YouTube only when you said so
     if (kind === 'site') return this.offerSite(value, answer);
     const item = await this.host.findLaunch(value);
     if (item) return this.launch(item, answer);
@@ -1185,7 +1205,8 @@ export class Chat {
   async music(song, answer) {
     this.zap();
     const ok = await this.host.music(song);
-    if (ok) this.addLine(answer, fmt(this.t.music, { song }), 'laugh');
+    if (ok === 'noapp') this.addLine(answer, fmt(this.t.noSpotify, { song }), 'aside');
+    else if (ok) this.addLine(answer, fmt(this.t.music, { song }), 'laugh');
   }
 
   // A website: always behind a button that shows where it goes.
@@ -1374,7 +1395,7 @@ export class Chat {
   // What she can do on the PC when you ask (Windows), and nothing else.
   powers() {
     const lines = [
-      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[video: WHAT]] (to watch something on YouTube: a YouTuber, a series, an episode or a title, like \'Bob Lennon la cité des sables\'; if they only name a YouTuber or a show, that is what they want to watch), [[search: SITE | QUERY]] (a search on a site in their browser, SITE being youtube, amazon, google, wikipedia, twitch, steam, spotify…; with no site, [[search: QUERY]] is a web search), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
+      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays in the Spotify app; if they did not say which song, pick one that fits), [[video: WHAT]] (to watch something on YouTube: a YouTuber, a series, an episode or a title, like \'Bob Lennon la cité des sables\'; if they only name a YouTuber or a show, that is what they want to watch), [[search: SITE | QUERY]] (a search on a site in their browser, SITE being youtube, amazon, google, wikipedia, twitch, steam, spotify…; with no site, [[search: QUERY]] is a web search), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
     ];
     lines.push('When the user asks you to send a message to someone on Discord: say in a few words that you will, and end your answer with [[send: discord | NAME | MESSAGE]], NAME being who to write to and MESSAGE the exact words to send, in their words. They get a button showing it, so never say it is already sent.');
     if (this.apps.length) {
@@ -1504,8 +1525,8 @@ function namedSite(text) {
 function wanted(kind, text) {
   const music = MUSIC_WORD.test(text) || LISTEN.test(text);
   if (kind === 'music') return music;
-  // a bare name ("Bob Lennon") is a request too, to a model that can tell a YouTuber from a question
-  if (kind === 'video') return text.trim().split(/\s+/).length <= 8 || /vid[ée]o|youtube|regarde|watch|[ée]pisode|montre|\bmets?\b|joue|play|\bpon\b|\bver\b|смотр|включи/i.test(text);
+  // never a page you did not ask for: the message has to say it wants to watch something
+  if (kind === 'video') return /vid[ée]o|youtube|regarde|watch|[ée]pisode|montre|\bmets?\b|joue|play|\bpon\b|\bver\b|смотр|включи/i.test(text);
   if (kind === 'search') return /cherche|recherche|search|google|busca|pesquis|найди|ищи|renseigne|c['’]est quoi|qui est|who is|what is/i.test(text);
   if (kind === 'media') return music || SOUND.test(text) || MEDIA_ASK.some(([, re]) => re.test(text));
   if (kind === 'site') return OPEN_ASK.test(text) || SITE.test(text);

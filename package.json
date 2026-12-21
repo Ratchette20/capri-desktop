@@ -57,7 +57,8 @@
     "asarUnpack": [
       "hooks/**",
       "src/main/windows.ps1",
-      "src/main/input.ps1"
+      "src/main/input.ps1",
+      "src/main/mouse.ps1"
     ],
     "win": {
       "target": "nsis",

@@ -40,6 +40,9 @@ const DEFAULTS = {
   micId: '',         // the microphone she listens with ('' = the one Windows picks)
   micAuto: true,     // what you say is sent to her as soon as you stop talking (off: it lands in the text box)
   micHotkey: '',     // a global shortcut that opens her ears, even when she's put away (an Electron accelerator, '' = none)
+  keyTalk: null,     // her keys (binds.js): a shortcut like 'Control+Alt+V' or a mouse button 'Mouse:Middle' ('' = none, null = micHotkey)
+  keyHide: 'Control+Alt+C', // put her away in her biochip / bring her back
+  keyStop: 'Control+Alt+X', // stops what she does on the PC
   micWake: false,    // the mic stays open and she acts when she hears "Capri" (kept on this PC, unless wakeOnline)
   wakeOnline: false, // allows that to go through the online service (it then sends everything she hears)
   idleStow: 0,       // minutes without her speaking before she shrinks into her biochip (0 = never)

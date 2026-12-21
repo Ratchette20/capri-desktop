@@ -7,7 +7,7 @@
 // to her.
 
 import { Mic } from './mic.js';
-import { parseWake } from './audio.js';
+import { parseWake, wakeEngine } from './audio.js';
 
 const RETRY_MS = 5000;
 const IDLE_CHECK_MS = 15000;
@@ -43,7 +43,7 @@ export class Ears {
   sync(cfg) {
     this.cfg = cfg;
     const want = Boolean(cfg.micWake) && Mic.supported;
-    const sig = `${want}|${cfg.micId || ''}|${cfg.wakeOnline}`;
+    const sig = `${want}|${cfg.micId || ''}|${cfg.wakeOnline}|${cfg.sttEngine}`;
     if (sig === this.sig) return;
     this.sig = sig;
     this.stopWatch();
@@ -62,7 +62,8 @@ export class Ears {
     const t = this.brain.t.chat.mic;
     const info = await host.sttInfo();
     // on this PC; online only if you said so (it sends everything she hears)
-    if (!info.local && !(this.cfg.wakeOnline && info.online)) {
+    const engine = wakeEngine(this.cfg, info);
+    if (!engine) {
       if (!this.warned) panel.say({ kind: 'info', face: 'aside', line: t.wakeNeed, hold: 7000 });
       this.warned = true;
       return;
@@ -71,7 +72,7 @@ export class Ears {
     try {
       const watcher = await this.mic.watch({
         deviceId: this.cfg.micId || '',
-        onSentence: (wav) => this.heard(wav, info.local ? 'local' : 'online'),
+        onSentence: (wav) => this.heard(wav, engine),
         onEnd: () => {
           if (this.watcher !== watcher || this.sig !== sig) return; // stopped on purpose
           this.watcher = null; // unplugged, or Windows took it: she tries again in a moment
@@ -98,6 +99,7 @@ export class Ears {
     this.processing = true;
     try {
       const res = await host.sttTranscribe(wav, { engine, lang: this.brain.lang, prompt: 'wake' });
+      if (!res.ok) this.trouble(res);
       const wake = res.ok ? parseWake(res.text) : null;
       if (!wake) return;
       this.voice.play('blip');
@@ -106,6 +108,15 @@ export class Ears {
     } finally {
       this.processing = false;
     }
+  }
+
+  // The service refused or failed: said once in a while, or "Capri" would just seem deaf
+  trouble(res) {
+    if (performance.now() - (this.troubled || -1e9) < 120000) return;
+    this.troubled = performance.now();
+    const t = this.brain.t.chat.mic;
+    const line = res.code === 'nokey' ? t.badKey : t.failed;
+    this.panel.say({ kind: 'info', face: 'aside', line: `${line} ${String(res.error || '').slice(0, 120)}`, hold: 8000 });
   }
 
   // She hasn't spoken for the time you set (and nothing is going on): into her biochip

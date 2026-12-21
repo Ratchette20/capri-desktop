@@ -158,3 +158,15 @@ export function parseWake(text) {
   const command = text.slice(m.index + m[0].length).replace(/^[\s,.:;!?¿¡…-]+/u, '').trim();
   return { command };
 }
+
+// Which speech-to-text listens for her name: 'local', 'online', or null (it can't).
+// The online one hears everything said near the mic, so it needs your OK: choosing it as her engine
+// is one, so is the "allow the online service" switch.
+export function wakeEngine(cfg, info) {
+  const pref = cfg.sttEngine || 'auto';
+  const online = Boolean(info.online) && (Boolean(cfg.wakeOnline) || pref === 'online');
+  if (pref === 'online') return online ? 'online' : null;
+  if (pref === 'local') return info.local ? 'local' : null;
+  if (info.local) return 'local';
+  return online ? 'online' : null;
+}
