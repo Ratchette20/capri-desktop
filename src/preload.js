@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('host', {
   music: (query) => ipcRenderer.invoke('apps:music', query),
   youtube: (query) => ipcRenderer.invoke('apps:youtube', query),
   watch: (req) => ipcRenderer.invoke('apps:watch', req),
+  openBrowser: () => ipcRenderer.invoke('apps:browser'),
   searchSite: (key, query) => ipcRenderer.invoke('apps:searchSite', key, query),
   roblox: (query) => ipcRenderer.invoke('apps:roblox', query),
   searchFiles: (query) => ipcRenderer.invoke('files:search', query),

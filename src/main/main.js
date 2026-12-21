@@ -15,6 +15,7 @@ const { TRAY, LANGS } = require('./labels');
 const debuglog = require('./debuglog');
 const updates = require('./updater');
 const sites = require('./sites');
+const browser = require('./browser');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
@@ -194,6 +195,8 @@ async function startAgent(task) {
       ask: (messages, signal) => llm.visionChat(full.provider, full, { model, messages }, signal),
       capture: captureScreen,
       input: pcInput,
+      openUrl: (url) => shell.openExternal(url),   // the owner's default browser
+      browserName: (await browser.defaultBrowser())?.name,
       title: () => pcInput.title(),
       emit: (status) => { if (status.phase === 'step') debuglog.log('agent', `step ${status.n}: ${status.text}`); sendPc(status); },
     },
@@ -1159,6 +1162,7 @@ function registerIpc() {
   ipcMain.handle('apps:youtube', (_e, query) => launch.youtube(query).catch(() => null));
   ipcMain.on('msg:answer', (_e, id, index) => choices.get(String(id))?.(Number.isInteger(index) ? index : -1));
   ipcMain.handle('apps:searchSite', (_e, key, query) => sites.open(String(key), query, resolveLang(config.load().lang)).catch(() => false));
+  ipcMain.handle('apps:browser', () => browser.openBrowser(shell).catch(() => null));
   ipcMain.handle('apps:watch', (_e, req) => launch.watch(req).catch(() => null));
   ipcMain.handle('apps:roblox', (_e, query) => launch.roblox(query).catch(() => null));
   // your files (files.js): a search, opening what it found, a screenshot, a search on the web

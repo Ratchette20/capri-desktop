@@ -12,6 +12,7 @@ import { Mic } from './mic.js';
 import { parseSend, parseSendTag, parseYesNo } from './dm.js';
 import { parseWatch, parseStep } from './watch.js';
 import { parseSiteSearch, siteIn } from './sites.js';
+import { wantsBrowser } from './browser.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -692,6 +693,7 @@ export class Chat {
     if (SHOT_ASK.test(text)) return { kind: 'shot' };
     const roblox = robloxGame(text);
     if (roblox) return { kind: 'roblox', game: roblox };
+    if (!siteIn(text) && wantsBrowser(text)) return { kind: 'browser' }; // "open the browser": the PC's default one
     // "look up Bob Lennon on YouTube", "find me a headset on Amazon": the site's own search (not a search of this PC's files)
     const named = siteIn(text);
     if (named) this.lastSite = { key: named[0], until: Date.now() + 10 * 60 * 1000 };
@@ -936,6 +938,11 @@ export class Chat {
     if (asked.kind === 'youtube') return this.youtube(asked.song);
     if (asked.kind === 'watch') return this.watch(asked);
     if (asked.kind === 'sitesearch') return this.siteSearch(asked);
+    if (asked.kind === 'browser') {
+      this.zap();
+      const b = await this.host.openBrowser();
+      return b ? { line: fmt(this.t.browserOpened, { browser: b.name || '' }).replace(/\s*\(\)/, ''), face: 'laugh' } : null;
+    }
     if (asked.kind === 'step') return this.step(asked.step);
     if (asked.kind === 'roblox') {
       this.zap();

@@ -57,11 +57,14 @@ function keysProblem(keys) {
 }
 
 // One step, before it is done: a reason to stop (a short word) or null.
+const MONEY_URL = /checkout|\/cart|basket|panier|payment|paiement|\/pay\b|billing|subscribe|abonnement|donate|donation|purchase|\/buy|order\/|commande|paypal|stripe|add-?to-?cart/i;
+
 function problem({ action = {}, title = '', moneyRisk = false }) {
   if (moneyRisk) return 'money';
   if (MONEY_TITLE.test(title)) return 'money';
   if (action.target && MONEY_TARGET.test(action.target)) return 'money';
   if (action.type === 'type' && typedProblem(action.text)) return 'money';
+  if (action.type === 'open_url' && MONEY_URL.test(action.url)) return 'money'; // never to a checkout or payment page
   if (action.type === 'key' && keysProblem(action.keys)) return 'keys';
   return null;
 }
