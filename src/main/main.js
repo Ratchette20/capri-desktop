@@ -721,7 +721,10 @@ function rebuildTray() {
       label: t.startup,
       type: 'checkbox',
       checked: app.getLoginItemSettings(loginItemOptions()).openAtLogin,
-      click: (item) => app.setLoginItemSettings({ ...loginItemOptions(), openAtLogin: item.checked }),
+      click: (item) => {
+        app.setLoginItemSettings({ ...loginItemOptions(), openAtLogin: item.checked });
+        debuglog.log('startup', `launch at login: ${item.checked} -> ${app.getLoginItemSettings(loginItemOptions()).openAtLogin}`);
+      },
     },
     // her hooks, while she watches Claude Code
     ...(cfg.claude ? [
@@ -1037,7 +1040,14 @@ function registerIpc() {
     const t = TRAY[resolveLang(config.load().lang)];
     return { items: menuwin.serialize(trayMenu), version: app.getVersion(), ui: { search: t.menuSearch, empty: t.menuEmpty } };
   });
-  ipcMain.handle('menu:invoke', (e, at) => e.sender === menuWin?.webContents && menuwin.invoke(trayMenu, at));
+  ipcMain.handle('menu:invoke', (e, at) => {
+    if (e.sender !== menuWin?.webContents) return false;
+    const done = menuwin.invoke(trayMenu, at);
+    // switches that are not in her config (launch at startup...) change nothing she would redraw: read them again
+    // from where they really live, so the window shows what is on, not what it was
+    if (done) setTimeout(rebuildTray, 200);
+    return done;
+  });
   ipcMain.on('menu:close', (e) => { if (e.sender === menuWin?.webContents) menuWin.close(); });
   ipcMain.on('menu:minimize', (e) => { if (e.sender === menuWin?.webContents) menuWin.minimize(); });
   // her keys window
