@@ -1,0 +1,32 @@
+name: Bug
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version de Capri
+      description: Clic droit sur Capri, la version est affichée en haut de la fenêtre.
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: Windows et navigateur par défaut
+      placeholder: Windows 11, Opera GX
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui se passe
+      description: Ce que tu as demandé à Capri, ce qu'elle a fait, ce que tu attendais.
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Comment le reproduire
+      placeholder: "1. Je dis ... 2. Elle ..."
+  - type: textarea
+    id: log
+    attributes:
+      label: Journal (facultatif)
+      description: "Clic droit sur Capri > Aide et retours > Copier le journal. Relis-le avant de le coller : il peut contenir des noms ou des messages."
+      render: text

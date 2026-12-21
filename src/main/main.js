@@ -16,6 +16,8 @@ const debuglog = require('./debuglog');
 const updates = require('./updater');
 const sites = require('./sites');
 const browser = require('./browser');
+const menuwin = require('./menuwin');
+const feedback = require('./feedback');
 const { createBridge } = require('./bridge');
 const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
@@ -56,6 +58,7 @@ let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
 let updater = null;
+let menuWin = null; // her menu as a window (menuwin.js), when open
 const choices = new Map(); // a question to you in her chat, waiting for the answer: id -> resolve
 let pcRun = null;    // the thing she is doing on the PC for you: { abort, task } (agent.js)
 let messageBusy = false; // a message is being sent for you (messaging.js)
@@ -729,10 +732,26 @@ function rebuildTray() {
       ...(hookState.installed ? [{ label: t.hooksRemove, click: () => runHooks('uninstall') }] : []),
     ] : []),
     { type: 'separator' },
+    {
+      label: t.feedback,
+      submenu: [
+        { label: t.reportBug, click: async () => shell.openExternal(feedback.issueUrl('bug', { version: app.getVersion(), browser: (await browser.defaultBrowser())?.name })) },
+        { label: t.reportIdea, click: () => shell.openExternal(feedback.issueUrl('idea', { version: app.getVersion() })) },
+        {
+          label: t.copyLog,
+          click: () => {
+            const text = feedback.logTail(debuglog.path());
+            if (text) clipboard.writeText(text);
+            dialog.showMessageBox({ type: 'info', title: 'Capri', message: text ? t.copiedLog : t.noLog, buttons: ['OK'], noLink: true });
+          },
+        },
+      ],
+    },
     { label: t.quit, click: () => app.quit() },
   ]);
   tray.setContextMenu(menu);
   trayMenu = menu;
+  menuWin?.webContents.send('menu:changed'); // her menu window shows the new state
 }
 
 // Run from a clone (`npm start`), electron.exe alone would open the default Electron app at login:
@@ -907,6 +926,30 @@ async function pickClaudeFolder() {
   updateConfig({ claudeCwd: filePaths[0] });
 }
 
+// Right-click on her: the menu as a window you can search, beside her (the tray icon keeps the plain one)
+function openMenuWindow() {
+  if (menuWin && !menuWin.isDestroyed()) { menuWin.focus(); return; }
+  const at = screen.getCursorScreenPoint();
+  const area = screen.getDisplayNearestPoint(at).workArea;
+  const width = 400;
+  const height = Math.min(660, area.height - 24);
+  menuWin = new BrowserWindow({
+    width, height,
+    x: Math.max(area.x + 8, Math.min(at.x - width / 2, area.x + area.width - width - 8)),
+    y: Math.max(area.y + 8, Math.min(at.y - height / 2, area.y + area.height - height - 8)),
+    frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
+    backgroundColor: '#0e0e10',
+    webPreferences: { preload: path.join(ROOT, 'src', 'menupreload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  menuWin.setMenuBarVisibility(false);
+  menuWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  menuWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  menuWin.loadFile(path.join(ROOT, 'src', 'renderer', 'menu.html'));
+  menuWin.once('ready-to-show', () => menuWin.show());
+  menuWin.on('blur', () => { if (menuWin && !menuWin.isDestroyed() && !menuWin.webContents.isDevToolsOpened()) menuWin.close(); });
+  menuWin.on('closed', () => { menuWin = null; });
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', 'tray.png'));
   tray = new Tray(icon);
@@ -948,7 +991,14 @@ function registerIpc() {
   ipcMain.handle('config:set', (_e, patch) => updateConfig(patch));
   ipcMain.handle('demo:window', (_e, open) => demoWindow(open));
   // right-clicking her: the same menu as the tray icon (which Windows often hides behind the ^ by the clock)
-  ipcMain.on('menu:open', () => trayMenu?.popup({ window: overlay }));
+  ipcMain.on('menu:open', () => (config.load().menuStyle === 'native' ? trayMenu?.popup({ window: overlay }) : openMenuWindow()));
+  ipcMain.handle('menu:model', (e) => {
+    if (e.sender !== menuWin?.webContents) return { items: [], ui: {} };
+    const t = TRAY[resolveLang(config.load().lang)];
+    return { items: menuwin.serialize(trayMenu), version: app.getVersion(), ui: { search: t.menuSearch, empty: t.menuEmpty } };
+  });
+  ipcMain.handle('menu:invoke', (e, at) => e.sender === menuWin?.webContents && menuwin.invoke(trayMenu, at));
+  ipcMain.on('menu:close', (e) => { if (e.sender === menuWin?.webContents) menuWin.close(); });
   // her welcome panel's buttons
   ipcMain.handle('hooks:install', () => runHooks('install', { quiet: true }));
   ipcMain.handle('claude:found', () => fs.existsSync(path.dirname(activeHooks().status().file))); // Claude Code keeps its settings there
