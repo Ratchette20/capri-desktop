@@ -1468,6 +1468,22 @@ async function debugHandler(route, body) {
   throw new Error('unknown debug route');
 }
 
+// What each Chromium process of hers weighs (the Task Manager's "Capri (7)"), written to her log a minute after
+// she starts and every half hour: [perf] lines, so what is really heavy can be seen before anything is trimmed.
+function logMemory() {
+  try {
+    const names = new Map();
+    if (overlay && !overlay.isDestroyed()) names.set(overlay.webContents.getOSProcessId(), 'her window');
+    if (menuWin && !menuWin.isDestroyed()) names.set(menuWin.webContents.getOSProcessId(), 'menu window');
+    if (keysWin && !keysWin.isDestroyed()) names.set(keysWin.webContents.getOSProcessId(), 'keys window');
+    const rows = app.getAppMetrics().map((m) => {
+      const label = names.get(m.pid) || m.name || m.type;
+      return `${label} ${Math.round(m.memory.workingSetSize / 1024)} MB, ${m.cpu.percentCPUUsage.toFixed(1)} % cpu`;
+    });
+    debuglog.log('perf', rows.join(' | '));
+  } catch { /* a log line is never worth a crash */ }
+}
+
 // How her window is drawn, set before Electron starts (her menu › Display). On some PCs her see-through
 // window shows up black (NVIDIA with FXAA, MFAA or HDR on, for one): drawing it through OpenGL, or
 // without the graphics card, often fixes it.
@@ -1517,6 +1533,8 @@ function main() {
       onDebug: DEV ? debugHandler : null,
     });
     applyBinds(); // talk / hide / stop: her keys, from anywhere
+    setTimeout(logMemory, 60000).unref();
+    setInterval(logMemory, 30 * 60000).unref();
     llm.restoreClaude(readMemory().claude);
     refreshModels(); // for her menu's model list
     setTimeout(() => launch.launchables().catch(() => {}), 20000); // what she can open, before you ask
