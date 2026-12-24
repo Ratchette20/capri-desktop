@@ -62,6 +62,7 @@ export class Panel {
     // talking to her (chat.js): a line to type in, under her answer
     this.chatForm = panel.querySelector('.panel__chat');
     this.chatInput = panel.querySelector('.panel__input');
+    this.locked = false; // in a game: nothing to type in (lockInput)
     this.chatSend = panel.querySelector('.panel__send');
     this.chatClose = panel.querySelector('.panel__close');
     this.note = panel.querySelector('.panel__note');
@@ -78,7 +79,7 @@ export class Panel {
     this.chatForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const text = this.chatInput.value.trim();
-      if (!text || this.chatInput.disabled) return;
+      if (!text || this.chatInput.disabled || this.locked) return;
       this.chatInput.value = '';
       this.current?.onSend?.(text);
     });
@@ -114,6 +115,16 @@ export class Panel {
   //       gets what you typed (secret: hidden as you type, a key)
   // progress: a bar under the line, 0..1 (a download)
   // onLeave: () => void, when this message goes (closed, timed out or replaced)
+  // In a game: no line to type in (her voice stays). Hidden, emptied and unfocusable.
+  lockInput(on) {
+    this.locked = Boolean(on);
+    this.chatForm.closest('.panel')?.classList.toggle('panel--locked', this.locked);
+    if (this.locked) {
+      this.chatInput.value = '';
+      this.chatInput.blur();
+    }
+  }
+
   say(msg) {
     this.lastSaid = performance.now(); // for her shrinking when she hasn't spoken in a while
     const cur = this.current;

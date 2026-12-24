@@ -778,6 +778,8 @@ html[data-motion='reduced'] .panel__bar {
 }
 
 /* a field with a notch on the left and a line under it, the caret in her accent */
+.panel--locked .panel__chat { display: none !important; } /* in a game: nothing to type in */
+
 .panel__input {
   flex: 1;
   min-width: 0;

@@ -58,6 +58,7 @@ let demoTimer = null;
 let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
+let gameOn = false;  // a game is in front: she can't be clicked or typed to (updateGameGuard)
 let updater = null;
 let menuWin = null; // her menu as a window (menuwin.js), when open
 const choices = new Map(); // a question to you in her chat, waiting for the answer: id -> resolve
@@ -323,13 +324,30 @@ function fitOverlay() {
   overlay.webContents.send('overlay:resize', { width: area.width, height: area.height, gap });
 }
 
+// In a game (windows.ps1: its program is in a launcher's library, or the window in front covers its whole screen)
+// the pointer must pass through her as through glass, hook included: a click that lands on her takes the focus
+// from the game, which drops out of fullscreen. Her voice, her wake word and her keys still work; typing to her
+// is off (the renderer hides the line to type in).
+function updateGameGuard(data) {
+  const on = config.load().gameGuard !== false && Boolean(data?.game || data?.full || config.load().gameMode);
+  if (on === gameOn) return;
+  gameOn = on;
+  if (overlay && !overlay.isDestroyed()) {
+    if (on) overlay.setIgnoreMouseEvents(true);
+    else overlay.setIgnoreMouseEvents(true, { forward: true });
+    overlay.webContents.send('overlay:game', on);
+  }
+  debuglog.log('game', `${on ? 'on' : 'off'}: ${data?.game || (data?.full ? 'fullscreen window' : 'game mode')}`);
+}
+
 // The pointer reaches her click-through window through a mouse hook, and Windows drops a hook that
 // doesn't answer in time without a word (waking from sleep, a locked screen, a stall): she can't be
 // clicked anymore. Off then on puts in a new one; her place on top and her size are set again too.
 function rearmOverlay() {
   if (!overlay || overlay.isDestroyed()) return;
   overlay.setIgnoreMouseEvents(false);
-  overlay.setIgnoreMouseEvents(true, { forward: true });
+  if (gameOn) overlay.setIgnoreMouseEvents(true);
+  else overlay.setIgnoreMouseEvents(true, { forward: true });
   overlay.setAlwaysOnTop(true, 'screen-saver');
   fitOverlay();
   sendCommand('rearmed'); // click-through again: she waits for the pointer to be on her
@@ -471,6 +489,7 @@ function updateConfig(patch) {
     windowWatch?.refresh();
   }
   if (Object.keys(patch).some((k) => BIND_KEYS.has(k))) applyBinds();
+  if ('gameGuard' in patch || 'gameMode' in patch) updateGameGuard(lastWindows);
   const cfg = rendererConfig();
   overlay?.webContents.send('capri:config', cfg);
   rebuildTray();
@@ -546,6 +565,7 @@ function rebuildTray() {
     { label: t.updAuto, type: 'checkbox', checked: cfg.autoUpdate !== false, click: (item) => updateConfig({ autoUpdate: item.checked }) },
     { label: t.logOpen, click: () => debuglog.path() && shell.showItemInFolder(debuglog.path()) },
     { label: t.keysOpen, click: openKeysWindow },
+    { label: t.gameGuard, type: 'checkbox', checked: cfg.gameGuard !== false, click: (item) => updateConfig({ gameGuard: item.checked }) },
     {
       label: t.mic,
       submenu: [
@@ -1003,6 +1023,7 @@ function createTray() {
 
 function registerIpc() {
   ipcMain.on('overlay:interactive', (_e, on) => {
+    if (gameOn) return; // in a game she is glass
     overlay?.setIgnoreMouseEvents(!on, { forward: true });
   });
   ipcMain.on('overlay:rearm', () => rearmOverlay()); // the pointer moved over her and she never heard of it
@@ -1523,6 +1544,7 @@ function main() {
         // a click on the taskbar brings it up over her: sitting on it, her legs would vanish behind it
         if (data.taskbar && !lastWindows?.taskbar && config.load().rest === 'taskbar') raiseOverlay();
         lastWindows = data;
+        updateGameGuard(data);
         overlay?.webContents.send('windows:update', data);
       },
     });

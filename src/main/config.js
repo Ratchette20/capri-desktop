@@ -31,6 +31,7 @@ const DEFAULTS = {
   theme: 'nightcity', // her windows: 'nightcity' (the cyberpunk.net HUD) or 'classic' (her first ones, violet)
   motion: 'auto',    // her animations: 'auto' (like Windows' animation effects), 'full' or 'reduced'
   motionAsked: false, // she asked once, Windows' animations being off, whether to move anyway
+  gameGuard: true,   // in a game (fullscreen, or in a launcher's library): nothing can be clicked on her, only her voice and her keys
   menuBounds: null,  // where she left her menu window
   keysBounds: null,  // ...and her keys window
   menuStyle: 'window', // right-click on her: 'window' (searchable) or 'native' (the plain pop-up list)

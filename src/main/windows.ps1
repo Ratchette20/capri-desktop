@@ -41,6 +41,10 @@ public static class CapriWindows {
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MONITORINFO { public int Size; public RECT Monitor; public RECT Work; public uint Flags; }
   [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
   const int GWL_EXSTYLE = -20;
@@ -121,6 +125,20 @@ public static class CapriWindows {
       if (m.Success && !NOT_GAME.IsMatch(m.Groups[1].Value)) game = m.Groups[1].Value;
     }
     CloseHandle(h);
+  }
+
+  // The window in front covers its whole screen (a game, fullscreen or borderless; a video): not the desktop,
+  // the taskbar or Capri. Nothing is read from the game, only its size.
+  static bool Covers(IntPtr fg, long self, string cls) {
+    if (fg == IntPtr.Zero || fg.ToInt64() == self || IsIconic(fg)) return false;
+    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
+    if (proc == "explorer" || proc == "shellexperiencehost" || proc == "searchhost" || proc == "startmenuexperiencehost") return false;
+    RECT r;
+    if (DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, out r, 16) != 0) return false;
+    var mi = new MONITORINFO();
+    mi.Size = Marshal.SizeOf(typeof(MONITORINFO));
+    if (!GetMonitorInfo(MonitorFromWindow(fg, 2), ref mi)) return false;
+    return r.Left <= mi.Monitor.Left && r.Top <= mi.Monitor.Top && r.Right >= mi.Monitor.Right && r.Bottom >= mi.Monitor.Bottom;
   }
 
   static string Json(string s) {
@@ -281,6 +299,7 @@ public static class CapriWindows {
     sb.Append("{\"fg\":").Append(fg.ToInt64()).Append(",\"taskbar\":").Append(taskbar ? "true" : "false")
       .Append(",\"ai\":").Append(Ai(fg))
       .Append(",\"game\":").Append(game == "" ? "null" : Json(game))
+      .Append(",\"full\":").Append(Covers(fg, self, fgClass.ToString()) ? "true" : "false")
       .Append(",\"usb\":").Append(Usb());
     lock (gate) sb.Append(",\"plug\":").Append(plug);
     sb.Append(",\"wins\":[");
