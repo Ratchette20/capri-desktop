@@ -547,6 +547,7 @@ async function boot() {
   window.dev = { capri, brain, panel, chat, guide, fx, voice, bond, jealousy, reminders, look, pc, setup, breaks, screens: () => screens };
 
   host.onClaudeEvent((evt) => brain.handle(evt));
+  host.onGame((on) => panel.lockInput(on)); // in a game: no line to type in, her voice only
   host.onWindows((data) => {
     capri.setWindows(data);
     brain.onWindows(data);
