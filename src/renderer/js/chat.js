@@ -13,6 +13,7 @@ import { Mic } from './mic.js';
 import { parseSend, parseSendTag, parseYesNo } from './dm.js';
 import { parseWatch, parseStep } from './watch.js';
 import { parseSiteSearch, siteIn } from './sites.js';
+import { parseLineup } from './lineup.js';
 import { wantsBrowser } from './browser.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
@@ -704,6 +705,8 @@ export class Chat {
       this.pendingSite = null;
       if (Date.now() < pendingSite.until && count <= 20 && !/^(?:non|no|annule|laisse|rien|cancel|nevermind|nada|нет)\b/i.test(text.trim())) return { kind: 'sitesearch', key: pendingSite.key, name: pendingSite.name, query: text.trim().replace(/[\s.!?]+$/, '') };
     }
+    const lineup = parseLineup(text); // "des lineups Viper sur Bind": found on YouTube and the best one plays
+    if (lineup) return { kind: 'lineup', ...lineup };
     const sitesearch = parseSiteSearch(text, this.lastSite);
     if (sitesearch) {
       // "yes, go look on YouTube" after she asked: what you wanted found a moment ago
@@ -948,6 +951,7 @@ export class Chat {
     }
     if (asked.kind === 'youtube') return this.youtube(asked.song);
     if (asked.kind === 'watch') return this.watch(asked);
+    if (asked.kind === 'lineup') return this.watch({ latest: false, channel: '', series: '', episode: 0, query: asked.query });
     if (asked.kind === 'sitesearch') return this.siteSearch(asked);
     if (asked.kind === 'browser') {
       this.zap();
